@@ -25,6 +25,10 @@ class MenuBarTests(unittest.TestCase):
         self.executable = self.root / "ChatGPT.app/Contents/MacOS/ChatGPT"
         self.ps = Mock(returncode=0, stdout="Fri Oct  9 20:00:00 2026\n")
 
+    def test_instance_switch_activates_all_windows_for_the_selected_process(self):
+        self.assertIn("NSApplicationActivateAllWindows", menubar.MENUBAR_SCRIPT)
+        self.assertIn("NSApplicationActivateIgnoringOtherApps", menubar.MENUBAR_SCRIPT)
+
     def ready(self, *_args, **_kwargs):
         root = self.root / ".menubar"
         record = json.loads(next(root.glob("*.instance.json")).read_text())

@@ -83,7 +83,8 @@ function run(argv) {
         const entry = entries.find(e => e.record.pid === pid);
         if (entry && matchingApplication(entry.record) !== null) {
             entry.target.unhide;
-            entry.target.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+            const options = $.NSApplicationActivateAllWindows | $.NSApplicationActivateIgnoringOtherApps;
+            entry.target.activateWithOptions(options);
         }
     }
     function rebuildMenu(activePid) {

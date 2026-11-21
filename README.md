@@ -827,7 +827,9 @@ bar item. It shows `Codex (anyrouter)` when that node is the foreground app,
 and `Codex` while another app is active. Click it to select any registered,
 running instance; the current instance has a checkmark. Long names are shortened
 in the menu bar and shown in full in the menu. Closing an instance removes its
-entry, and closing all registered instances stops the menu helper. The menu's
+entry, and closing all registered instances stops the menu helper. Selecting an
+instance activates its isolated application process and brings all of that
+process's windows forward. The menu's
 hide action hides only this indicator; launching a node again restores it.
 
 The helper uses macOS AppKit and the system JavaScript interpreter, without
