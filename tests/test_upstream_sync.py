@@ -136,6 +136,38 @@ def test_update_retains_local_config_and_current_key_choice(tmp_path):
         assert sync.apply(api, entries, dry_run=False, update_keys=True) == 0
 
 
+def test_legacy_claude_key_list_syncs_without_changing_its_layout(tmp_path):
+    with device(tmp_path / "older-windows"):
+        create_source()
+        config = api._read_claude_config()
+        node = config["nodes"]["AnyRouter"]
+        api.SECRET_STORE.set("claude-2", "synthetic-claude-two")
+        node["api_keys"] = [
+            {"name": "account-1", "credential_id": "claude-1"},
+            {"name": "account-2", "credential_id": "claude-2"},
+        ]
+        node["credential_id"] = "claude-2"
+        api.save_claude_config(config)
+        [exported] = [entry for entry in sync.collect(api, []) if entry["family"] == "claude"]
+        assert exported["keys"] == {"account-1": "synthetic-claude-one", "account-2": "synthetic-claude-two"}
+        assert exported["active"] == "account-2"
+
+        updated = {**exported, "active": "account-1", "keys": {**exported["keys"], "account-2": "synthetic-claude-rotated"}}
+        assert sync.apply(api, [updated], dry_run=False, update_keys=True) == 1
+        saved = api._read_claude_config()["nodes"]["AnyRouter"]
+        assert "apiKeys" not in saved
+        assert saved["credential_id"] == saved["api_keys"][1]["credential_id"]
+        assert saved["api_keys"][0]["credential_id"] == "claude-1"
+        assert api.get_claude_secret("AnyRouter", saved) == "synthetic-claude-rotated"
+
+    with device(tmp_path / "new-device"):
+        assert sync.apply(api, [exported], dry_run=False, update_keys=False) == 1
+        saved = api._read_claude_config()["nodes"]["AnyRouter"]
+        assert "api_keys" not in saved
+        assert saved["credential_id"] == saved["apiKeys"][1]["credentialId"]
+        assert api.get_claude_secret("AnyRouter", saved) == "synthetic-claude-two"
+
+
 def test_failed_registry_write_keeps_existing_credentials(tmp_path):
     with device(tmp_path / "source"):
         create_source()

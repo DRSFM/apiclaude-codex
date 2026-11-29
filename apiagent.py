@@ -620,8 +620,8 @@ def extract_model_from_config(home: Path) -> str:
 
 
 def codex_profile_home(profile: dict[str, Any]) -> Path:
-    home = profile.get("home", ".")
-    return CODEX_HOME if home == "." else CODEX_HOME / home
+    from codex_api_storage import profile_home
+    return profile_home(CODEX_HOME, profile)
 
 
 def is_safe_api_profile_home(profile: dict[str, Any]) -> bool:
@@ -633,10 +633,11 @@ def is_safe_api_profile_home(profile: dict[str, Any]) -> bool:
     candidate = Path(raw_home)
     if candidate.is_absolute() or ".." in candidate.parts:
         return False
-    home = codex_profile_home(profile)
-    if not is_isolated_codex_home(home):
-        return False
     try:
+        from codex_api_storage import external_root
+        home = codex_profile_home(profile)
+        if external_root(CODEX_HOME, profile) is None and not is_isolated_codex_home(home):
+            return False
         # Do not follow a profile directory link during credential migration.
         return home.resolve() == home.absolute()
     except (OSError, RuntimeError, ValueError):
@@ -659,7 +660,7 @@ def load_codex_profiles_for_image_repair() -> tuple[list[dict[str, Any]], int]:
         return [], 1
     profiles: list[dict[str, Any]] = []
     invalid = 0
-    allowed = {"id", "name", "home", "baseUrl", "lastUsedAt"}
+    allowed = {"id", "name", "home", "type", "baseUrl", "lastUsedAt"}
     for raw in raw_profiles:
         if not isinstance(raw, dict):
             invalid += 1
@@ -2845,6 +2846,7 @@ def show_codex_profiles(profiles: list[dict[str, Any]]) -> None:
 
 
 def codex_profile_metadata(profile: dict[str, Any]) -> dict[str, Any]:
+    from codex_api_storage import surface_home
     if not is_safe_api_profile_home(profile):
         raise ValueError(
             f"refusing to expose an unsafe Codex profile home: {profile.get('home')}"
@@ -2857,7 +2859,7 @@ def codex_profile_metadata(profile: dict[str, Any]) -> dict[str, Any]:
         "type": profile.get("type", "api_key"),
         "baseUrl": str(profile.get("baseUrl") or ""),
         "profileHome": str(codex_profile_home(profile).resolve()),
-        "desktopData": str((CODEX_DESKTOP_DATA_ROOT / profile_id).resolve()),
+        "desktopData": str(surface_home(CODEX_HOME, profile, "desktop", CODEX_DESKTOP_DATA_ROOT, profile_id).resolve()),
         "useCustomCodexCli": bool(profile.get("useCustomCodexCli", False)),
         "createdAt": profile.get("createdAt"),
         "lastUsedAt": profile.get("lastUsedAt"),
@@ -3107,14 +3109,17 @@ def remove_codex_profile(requested: str | None = None) -> int:
     home = codex_profile_home(profile)
     archive_path: Path | None = None
     try:
-        if profile.get("home") != "." and home.exists():
-            CODEX_ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
+        if home != CODEX_HOME and home.exists():
+            from codex_api_storage import external_root
+            data_root = external_root(CODEX_HOME, profile)
+            archive_root = data_root / "archived-profiles" if data_root else CODEX_ARCHIVE_ROOT
+            archive_root.mkdir(parents=True, exist_ok=True)
             archive_id = slugify(str(profile.get("id") or profile.get("name") or "profile"))
             archive_name = f"{archive_id}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-            candidate = CODEX_ARCHIVE_ROOT / archive_name
+            candidate = archive_root / archive_name
             suffix = 2
             while candidate.exists():
-                candidate = CODEX_ARCHIVE_ROOT / f"{archive_name}-{suffix}"
+                candidate = archive_root / f"{archive_name}-{suffix}"
                 suffix += 1
             shutil.move(str(home), str(candidate))
             archive_path = candidate
@@ -3341,7 +3346,12 @@ def launch_codex_desktop(
         return 1
 
     profile_id = slugify(str(selected.get("id") or selected.get("name") or "default"))
-    desktop_data = CODEX_DESKTOP_DATA_ROOT / profile_id
+    from codex_api_storage import surface_home
+    try:
+        desktop_data = surface_home(CODEX_HOME, selected, "desktop", CODEX_DESKTOP_DATA_ROOT, profile_id)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if desktop_data.resolve() != desktop_data.absolute():
         print("Error: refusing a redirected Desktop directory.", file=sys.stderr)
         return 1
@@ -3531,7 +3541,12 @@ def launch_codex_vscode(
     sync_codex_shared_mcp(profiles)
 
     profile_id = slugify(str(selected.get("id") or selected.get("name") or "default"))
-    vscode_data = CODEX_VSCODE_DATA_ROOT / profile_id
+    from codex_api_storage import surface_home
+    try:
+        vscode_data = surface_home(CODEX_HOME, selected, "vscode", CODEX_VSCODE_DATA_ROOT, profile_id)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     vscode_data.mkdir(parents=True, exist_ok=True)
     add_current_project_trust(home)
     update_codex_last_used(selected)
@@ -5135,6 +5150,15 @@ def migrate_claude_proxy_settings(config: dict[str, Any]) -> bool:
 
 def get_claude_secret(name: str, node: dict[str, Any]) -> str:
     credential_id = node.get("credential_id") or claude_credential_id(name)
+    if "apiKeys" in node or "api_keys" in node:
+        from claude_api_keys import node_keys
+        from codex_api_keys import ApiKeyError, _read
+
+        try:
+            node_keys(node)
+            return _read(credential_id, sys.modules[__name__])
+        except ApiKeyError:
+            raise SecureStoreError("Invalid named Claude API key or registration; credentials were retained.") from None
     return SECRET_STORE.get(credential_id)
 
 
@@ -5311,7 +5335,7 @@ def claude_desktop_models_main(args: list[str]) -> int:
 
 
 def add_claude_node(config: dict[str, Any], requested: str | None = None) -> int:
-    from claude_api_keys import node_keys, read_hidden_key, staged_credential
+    from claude_api_keys import node_keys, read_hidden_key, set_node_keys, staged_credential
 
     print("Add or update a Claude API node")
     name = (requested or input("Node name: ")).strip()
@@ -5388,7 +5412,7 @@ def add_claude_node(config: dict[str, Any], requested: str | None = None) -> int
                     if item["credentialId"] == previous:
                         item["credentialId"] = reference
                         break
-                node["apiKeys"] = keys
+                set_node_keys(node, keys)
                 node["credential_id"] = reference
                 save(config)
             stored = _read_claude_config()["nodes"][name]
@@ -6185,11 +6209,14 @@ def launch_claude_desktop_bridge(
             file=sys.stderr,
         )
         return 1
+    pinned_key = None
     if not is_claude_codex_bridge(node):
-        from claude_api_keys import choose_for_launch
+        from claude_api_keys import choose_for_launch, node_keys
 
         if not choose_for_launch(config, name, sys.modules[__name__]):
             return 1
+        if node_keys(node):
+            pinned_key = node["credential_id"]
     config["current"] = name
     node["lastUsedAt"] = now_iso()
     save_claude_config(config)
@@ -6199,8 +6226,8 @@ def launch_claude_desktop_bridge(
             "Closing its window will stop the bridge."
         )
         return run_claude_desktop_worker(config, name, port=port)
-    if not is_claude_codex_bridge(node) and node.get("apiKeys"):
-        return _spawn_claude_desktop_worker(profile_dir, name, port=port, key_reference=node["credential_id"])
+    if pinned_key is not None:
+        return _spawn_claude_desktop_worker(profile_dir, name, port=port, key_reference=pinned_key)
     return _spawn_claude_desktop_worker(profile_dir, name, port=port)
 
 
@@ -6306,10 +6333,11 @@ def run_claude_node(config: dict[str, Any], name: str, claude_args: list[str]) -
         return 1
     if is_claude_codex_bridge(node):
         return run_claude_codex_bridge_node(config, name, node, claude_args)
-    from claude_api_keys import choose_for_launch
+    if not any(arg in {"--help", "-h", "--version", "-v"} for arg in claude_args):
+        from claude_api_keys import choose_for_launch
 
-    if not choose_for_launch(config, name, sys.modules[__name__]):
-        return 1
+        if not choose_for_launch(config, name, sys.modules[__name__]):
+            return 1
     try:
         token = get_claude_secret(name, node)
     except (KeyError, SecureStoreError, OSError):
@@ -6495,6 +6523,8 @@ def claude_help() -> None:
   apiclaude keys add NODE NAME     Save an additional API key on a native node
   apiclaude keys list NODE         List key names and the current choice
   apiclaude keys use NODE NAME     Select a saved API key for the next launch
+  apiclaude keys import-codex NODE PROFILE [--dry-run]
+                                   Import saved keys from a Codex API profile
   apiclaude sync                  Choose which API upstreams to sync between devices
   apiclaude --proxy                Choose a node and enable/disable its proxy
   apiclaude --proxy --api-profile <name>

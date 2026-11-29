@@ -32,6 +32,70 @@
 
 ## 协作修改记录
 
+### 2026-11-29：合入远端同步功能并发布本机 apiagy
+
+- 修改简介：保留远端跨设备加密同步和 macOS 桌面选择入口，发布本机 apiagy、Codex 外置数据目录与 Claude 的 Codex 密钥导入。新 Claude 节点采用远端多密钥格式，旧 Windows 节点继续沿用已登记格式，两种格式均能参与同步。
+- 修改原因：用户要求合入远端两个提交并保留本机改动。双方 Claude 多密钥使用不同字段，统一通过同一读取和写入逻辑兼容，保留当前密钥、历史路径及独立凭据。
+- 验证情况：Windows 全量 673 passed、38 skipped、322 subtests，专项 134 passed、17 subtests。Python 3.10 语法、macOS 入口脚本语法、CLI 帮助及 diff 检查通过。旧登记选钥、Codex 密钥导入、向新设备同步及旧登记原格式回写均有回归。
+- 发布边界：本批提交源码、测试、说明和协作记录。账号数据、密钥、本机验收文件和安装目录留在本机。
+
+### 2026-11-29：apiagy 随官方 CLI 与 Desktop 安装使用
+
+- 修改简介：移除 CLI 和 Desktop 的固定版本启动门槛。CLI 从 PATH 查找 `agy.exe`，Desktop 使用官方安装目录中的 `Antigravity.exe`。保留管理员策略、EFS 登录暂存、账号隔离、身份核对和网关就绪检查；隔离实例仍关闭自身自动更新，由官方环境维护共享安装。
+- 修改原因：用户要求像 apicodex 一样复用当前官方安装。官方 Desktop 已更新到 2.36.0，旧启动器还要求 2.35.2，导致所有 `apiagy --desktop` 入口无法启动。
+- 验证情况：全量 651 passed、38 skipped、319 subtests；安装版专项 80 passed，Python 3.10 语法和部署哈希通过。安装入口解析到官方 CLI 1.5.14 与 Desktop 2.36.0。临时环境使用真实 2.36.0 App 无窗口启动，AnyRouter 原生网关认证与七个模型 ID 检查通过；使用合成密钥，无上游请求。Google A/B 实际登录、Default 换号及可见窗口交互未重验。
+- 保存边界：已更新 `C:/tools` 三个 apiagy 模块，原版备份 `C:/tools/backups/apiagy-use-installed-version-20261129-145829/`。原 19 个相关进程 PID 和启动时间核对一致，未操作正在使用的窗口或切换账号；无提交或推送。
+
+### 2026-11-27：补齐 Google 账号 Desktop，并纠正 Default 的官方环境语义
+
+- 修改简介：`apiagy --desktop` 现与 CLI 使用同一层级：Default 下选 A/B，外侧 A/B 为隔离入口，AnyRouter 保持原有两把密钥及七档模型。Default 改为真正的官方 Windows 登录与官方历史，旧 `~/.apiagy/profiles/default` 历史快照保留原位；外侧账号的 Desktop 通过已验证的目录联接共用对应 CLI 数据，Electron 状态各自独立，同一账号串行、不同账号可并行。
+- 修改原因：用户明确 Default 是原本官方环境，只切登录、不换历史；此前 CLI Default 实际使用初始快照，且 Google 账号没有 Desktop 入口。本批新增 `apiagy_account_desktop.py`、`apiagy_official.py`，提取共用桌面环境与身份检查，保留 AnyRouter 行为。官方进程未退出时拒绝 Default 换号，切换前将原登录保存到 SecureStore；隔离桌面凭据仅在运行期以 EFS 文件提供，身份核对、刷新读回、异常恢复及残留后端保护均纳入验证。
+- 验证情况：全量 649 passed、38 skipped、319 subtests；安装专项 78 passed，Python 3.10 语法/diff/部署哈希通过。A/B 临时官方后端身份均正确；A 桌面聊天被 CLI 列出并加载，CLI 新聊天及回复被桌面真正的历史列表接口读取，B 未混入 A 聊天。两个完整官方 App 的无窗口 worker 可并行，退出后暂存登录和标记清理通过。Windows 凭据合成项写入/更新/读回/清理及真实官方进程阻止换号通过；没有对正在使用的官方窗口执行真实 Default 换号，也未验收可见 GUI 点击。
+- 保存边界：原 17 个相关进程 PID/创建时间和受保护配置不变；仅测试自建临时 App 进程树的退出，未操作用户窗口。受管 B 凭据在验证时正常刷新并加密保存，原官方 Windows 登录未被本任务替换，A/B/AnyRouter 登记及旧 Default 快照保留。部署四个相关模块，备份 `C:/tools/backups/apiagy-google-desktop-20261127-133723/`，证据 `native-audit/apiagy-accounts-desktop-20261127/`；未提交或推送，其他已有未提交改动保留。
+
+### 2026-11-26：补齐 AnyRouter Desktop 原生思考档位
+
+- 修改简介：继续使用 `apiagy --desktop`，Neon 增加 Low / Medium / High / XHigh，Carbon 增加 Low / Medium / High。仅部署 `apiagy_gateway.py`；保留原 Neon High、Carbon Medium 标识及默认辅助任务模型，原生后端按选择发送思考参数，网关仍只转发两个基础模型路径。
+- 修改原因：此前每个模型只登记一个原生 ID，界面因而只有固定档位；现在使用本机 2.35.2 已识别的七个原生 ID，不修改应用包或自行编造 Carbon XHigh。磁盘更新只在下次启动生效。
+- 验证情况：全量 627 passed、38 skipped、319 subtests；安装模块专项 56 passed，Python 3.10 语法、diff、部署哈希通过。临时隔离原生后端的七项模型、选择清单、健康检查及实际请求参数逐项通过，均保留 18 项工具定义；Neon 四档最小真实请求均获回复。Carbon Low 真实请求仍为上游空响应，结合此前两把密钥的空流结果，不声称 Carbon 生成已通过；未操作实际 GUI 选择器。
+- 保存边界：33 个原有相关进程的 PID/创建时间、运行状态、密钥选择、桌面配置、CLI API 登记及 Google 账号登记不变。未操作窗口、重启进程、改写活跃配置或提交推送；备份 `C:/tools/backups/apiagy-thinking-20261126-202244/`，证据 `native-audit/apiagy-thinking-20261126/`。两把密钥继续共用隔离 Desktop 历史，既有未提交改动保留。
+
+### 2026-11-26：Desktop 模型列表加入 Carbon，保留原命令格式
+
+- 修改简介：按用户后续纠正，保留 `apiagy --desktop`，不增加 CLI/Desktop 二级菜单或其他命令；仅将 `gemini-4-carbon` 加入 Desktop 原生网关模型列表和严格限定的转发路由。原生显示 Carbon Medium、Neon High，保留 Neon 初始默认及用户已保存的选择。只部署 `apiagy_desktop.py`、`apiagy_gateway.py`，新选项下次启动生效。
+- 修改原因：需要可选 Carbon，同时用户正在使用现有窗口，禁止为更新模型而重启或切换实例。运行中的 worker 已加载旧代码，因此磁盘更新不改变当前窗口的环境和模型列表。
+- 验证情况：全量 619 passed、38 skipped、319 subtests；预加载安装模块专项 48 passed，Python 3.10 语法、diff、部署哈希通过。临时隔离后端列出两个模型且健康检查通过，Carbon 路由转发及保留模型选择回归通过；实际 Carbon 生成未通过，两把密钥的直接简单请求均 HTTP 200 空内容，桌面工具试验报上游空响应，不声称 Carbon 已能正常回复。
+- 保存边界：现有 worker/Desktop/后端 PID 及创建时间不变；运行状态、密钥选择、桌面模型配置、CLI API 登记、Google 账号登记哈希不变。没有 Computer Use、窗口操作、进程停止或配置改写；安装备份 `C:/tools/backups/apiagy-carbon-20261126-195852/`，证据 `native-audit/apiagy-carbon-20261126/verification.json`。未提交或推送，既有未提交改动保留。
+
+### 2026-11-26：原生网关接通隔离的 AnyRouter Desktop
+
+- 修改简介：新增 `apiagy_desktop.py`、`apiagy_gateway.py` 和 `apiagy --desktop [anyrouter] [--key NAME]`，已部署至 `C:/tools`。两把已存密钥共用 `~/.apiagy/desktop/anyrouter/home` 的桌面历史，Electron 数据独立放在相邻 `electron`；Desktop 单独记住密钥选择，与已有 API CLI 及 Google A/B/Default 分开。后台 worker 随该 App 进程维护本机网关，活动实例拒绝重开或换钥。
+- 修改原因：纠正前轮只测 CLI API 变量得出的不完整结论；官方 Desktop 2.35.2 支持 Enterprise Gateway。AnyRouter 对原生工具 schema 中字符串形式的 `maxItems` 等整数返回空流，仅转换这些数值即可正常生成并保留工具。网关限回环地址、临时鉴权和固定 Neon 路由，不修改官方安装包；真实上游 key 仅在 SecureStore/worker 内存，Desktop 只收到临时本机 token。
+- 验证情况：全量 618 passed、38 skipped、319 subtests passed；安装版专项 47 passed，Python 3.10 语法、diff 和部署哈希通过。两把真实密钥在同一官方 Desktop 后端会话 `3bad7224-0421-4c57-aeba-090cd3319136` 中成功续聊。安装入口打开新窗口、显示 Neon High、网关认证成功，并在其真实后端读取测试文件返回预期内容；会话 `210d9b1d-94b2-4562-a78e-4044293de3f0` 已在新窗口侧栏可见。Computer Use 仅列窗口/读取新窗口状态，没有点击、输入、激活或关闭原窗口；最终保留 account-1 新窗口。实际 GUI 关闭后再选 account-2 的完整操作未执行；其他模型、档位、可选功能未逐项验收。
+- 保存边界：原进程 ID/创建时间、原 Google 账号登记、API CLI 登记、普通 agy 设置、原 Desktop 配置及官方包哈希不变。新目录可读文件扫描未发现上游明文 key；运行中被锁的缓存等 41 项未读取，不宣称全文件扫描完成。后台无控制台，隔离实例关闭后台驻留和自动 App 更新；只锁定已验证版本，有管理员策略时拒绝自行覆盖。安装备份 `C:/tools/backups/apiagy-desktop-gateway-20261126-192153/`，证据 `native-audit/apiagy-desktop-20261126/`。未提交、推送或修改原密钥；已有未提交改动保留。
+
+### 2026-11-26：核查 AnyRouter 的 Antigravity Desktop 接入可行性
+
+> 后续纠正：此项只验证了 `GEMINI_API_KEY`，未覆盖原生 Enterprise Gateway，不能据此否定 Desktop API 接入。后续网关路径已实测接通，以上一条记录为准。
+
+- 修改简介：核查本机 Antigravity App 2.35.2 安装包、启动参数和前端，使用新建临时目录运行官方桌面后端做有限验证；未增加正式 Desktop 启动入口，未修改启动器或官方程序。
+- 结论与原因：后端支持独立 `gemini_dir` / `app_data_dir`，但设置非空测试 `GEMINI_API_KEY`、本地测试 endpoint、CLI 的 modelProvider 配置，并显式选择 `model_api_client_type=gemini` 后，桌面认证仍报告 no_token，GetAuthStatus 返回空 authResult，headless 路径要求 Google OAuth。桌面登录前端未找到 Gemini API key 入口；官方文档的 API key 指引明确针对 CLI。因此当前正常配置路径尚不能得到可用的 AnyRouter Desktop，不把“支持 Gemini 模型客户端”误认为“支持 API key 登录”。
+- 验证与边界：临时后端正常退出，确认采用文件式凭据存储且未生成 Google 登录文件；只用合成密钥、未调用真实模型，原有 16 个 Antigravity 进程均仍存在。未开窗口、改应用包、替换后端或改登录状态；完整隔离 Desktop 窗口及其他改造方案未验证。本批无产品源码改动，不重复跑全量测试；证据 `native-audit/apiagy-desktop-20261126/backend-probe.json`，未提交或推送。
+
+### 2026-11-26：apiagy 增加隔离的 AnyRouter Neon 入口
+
+- 修改简介：新增 `apiagy_api.py` 与主菜单 AnyRouter 入口，支持 `apiagy anyrouter`、密钥预检导入、列出及选择。按用户确认，两把已存 AnyRouter 密钥复制为独立 SecureStore 凭据，内部共用历史，数据放在 `~/.apiagy/api-profiles/anyrouter`，与 Google A/B、Default、普通 agy 分开。已部署至 `C:/tools`，默认内置 `Gemini 4 Neon (Medium)`、`account-1`。
+- 修改原因：AnyRouter 新增 `gemini-4-neon`，原 apiagy 只有 Google 登录入口；需要隔离 API 配置、历史、缓存与密钥选择。实测自定义 `gemini-api://gemini-4-neon` 能列出但生成时报模型解析错误，最终采用已验证的内置 Neon，不保留该自定义配置。
+- 验证情况：完整 pytest 595 passed、38 skipped、319 subtests passed，安装模块专项 24 passed；Python 3.10 语法与 diff 检查通过。真实官方 TUI 下 account-1 收到预期回复，切 account-2 恢复同一会话并成功读取测试文件、返回内容；测试会话 `77e130e0-6f9b-4b3a-b3fd-9ffb0cc70224` 保留。其他模型及推理档位未逐项验证，未新增 Desktop 集成。
+- 保存边界：两把密钥不写参数或明文文件；目标目录扫描无明文密钥，退出后无活动标记及 Google 登录暂存文件。验收期间 Google 账号登记、普通 agy 设置、Codex/Claude 登记哈希不变，未操作用户窗口或停止用户进程；新实例首次设置已取消可选的交互数据收集。备份 `C:/tools/backups/apiagy-anyrouter-20261126/`，验证摘要 `native-audit/apiagy-anyrouter-20261126/verification.json`，无提交或推送。
+
+### 2026-11-24：新增 Windows apiagy 账号入口和默认共享历史
+
+- 修改简介：新增 `apiagy`。菜单 0 首次快照导入现有 Antigravity CLI 历史，再选 A 或 B，菜单 1 和 2 保持各自空起步的独立历史。已安装到 `C:/tools`，登记当前 Windows 登录 A 和已验证的 B。
+- 修改原因：按用户确认的双层菜单实现同一组 Google 登录复用，支持默认历史换号续接和两账号独立并行。
+- 验证情况：42 个会话数据库全部复制，原 43 个数据库哈希保留。官方 ACP 下 A/B 共用入口返回相同的 41 个可列出会话，并各自成功恢复同一条旧聊天。两个独立入口均列出 0 条且可并行，官方 `agy` 1.5.14 原生模型列表及已安装菜单 `0 → 2` 的账号 B 识别通过。全量 580 passed、38 skipped、319 subtests，Python 3.10 语法与 diff 检查通过。全屏启动首次主题选择后的工作区交互及真实生成未验。
+- 安全说明：长期凭据走 SecureStore。仅按用户确认给这条路径在运行期提供 EFS 加密的官方文件，退出后核对刷新结果并清理运行文件。版本或存储参数不符合已验证条件时拒绝启动，现有官方账号与 App 保留。本轮没有提交或推送。
+
 ### 2026-11-21：发布 Mac 多实例桌面选择入口
 
 - 修改简介：新增可移植的 `apicodex-desktop.command`，安装器通过 `--desktop-shortcut` 按需安装“ChatGPT 多实例”桌面入口；使用已有 Profile 菜单与菜单栏切换，保留不同内容的已有入口并提示处理。补充安装说明，纠正具名账号 Desktop 的平台描述。
@@ -50,6 +114,48 @@
 - 修改原因：让多设备复用上游配置，并让 Claude 节点在同一会话目录中切换 API Key。
 - 验证情况：`python -m pytest tests/ -q` 为 559 passed、38 skipped。Codex 和 Claude 同步入口、Claude 密钥管理帮助及 Python 3.10 语法通过检查。
 - 安全说明：同步包使用 AES-GCM 加密，凭据导入各平台 SecureStore。
+
+### 2026-11-17：完成剩余 API 迁移并将 C 原件移入回收站
+
+- 修改简介：完成 muyuan、prism、zzzcoding 三个桥接 API 的本地迁移，保留桥接上游与 prism 视觉配置。按用户明确选择，为 root API 增加 `keepRootHome`，AnyRouter 的 11 个数据子目录及 Desktop/VS Code 迁至 E，数据库、配置、凭据和管理根留 C；当前 11 个 API 均按各自方案使用 E。只部署 codex_api_storage.py，备份在 `C:/tools/backups/root-api-data-only-20261117-1625/`。
+- 验证情况：新增三个桥接实例共 15,040 文件及 AnyRouter 10,786 文件复制哈希、目录、访问规则和所有者通过；三桥接 71 条旧聊天、5 条恢复，AnyRouter 44 条旧聊天、2 条恢复、257 张内嵌图片、原 keyring 登录通过，既有图片缺失未增加。AnyRouter 21 处旧继承权限保留为同等显式规则；新测试聊天写入 E、数据库留 C，但真实请求约 138 秒后 turn.failed，未收到回复、原因未确认，不声称在线验收通过。全量 571 passed / 38 skipped / 319 subtests，安装专项 15 passed / 14 subtests、Python 3.10 语法和 diff 检查通过；实际 UI 和桥接模型请求未单独验收。
+- 清理与恢复：按用户要求将 11 份 C 盘旧副本送入系统回收站，59,394 文件、约 12.632 GiB，回收后逐文件 SHA-256、目录、链接与 E 活跃路径复核通过；未永久删除或清空回收站，空间待用户自行删除条目后释放。位置、最终汇总和恢复说明在 `E:/ApiAgentData/migrations/20261117-final-api/`；AnyRouter 单独位置记录在相邻实例目录。旧回退脚本需先从回收站还原备份，Apply 未演练；AnyRouter 需分目录回退并保留最新 C 数据库。tiantian 旧 Chrome 版本仍在备份，其绝对链接需完整回退后才能对应旧目录。
+- 并发与保存边界：没有操作界面、停止或重启用户进程；官方 PID 63764、CC PID 63584/67360 仍运行，旧 PID 50484 后来不再可见，未由本任务停止。Claude 配置、公用 MCP 同步器、AnyRouter root config 及安装市场补丁哈希不变；登记只有 AnyRouter 测试和 wup 正常调用的使用时间更新。wup 源目录仍在 C、E 准备副本过期，account-storage.json 仍未创建；不影响运行调用，不继续迁该账号。源码及原有多密钥改动未提交/推送，接续记录已整篇更新。
+
+### 2026-11-17：接受试迁界面验收并完成五个 API 的后续迁移
+
+- 修改简介：用户反馈 tiantiansub2api 除项目下拉列表文字拥挤外使用正常，截图显示旧聊天可见且新消息回复成功；记录基本界面验收通过，排版问题原因未确认。继续将 zzzcoding666、muyuanpub、wuming、aihub、tiantiansub2apitest 的本地数据迁至 E，当前共 7 个 API 使用 E 盘。旧节点上游故障按用户意见不排查、不更新密钥，只验本地迁移。
+- 验证情况：本批 24,092 个文件、约 5.107 GiB 的复制哈希与回退原件复核通过；SQLite、71 条旧聊天读取、9 条抽查恢复、归档状态、757 张内嵌图片、插件路径及新 home 的 keyring 登录识别通过。zzzcoding666 原安装入口真实请求成功，新聊天写入 E；其他四个节点迁移前已分别有 404、TLS 断连、证书错误、401，未声称在线可用。141 个桌面组件路径保留原权限为显式规则，权限顺序与所有者核对通过；其他继承状态保留。回退脚本默认预览通过，未演练 Apply，五个实例未逐一打开实际界面。本批没有启动器源码变动，沿用此前 569 passed / 38 skipped / 319 subtests，diff 检查通过。
+- 并发保护：muyuanpub 切换前检测到 Claude 配置更新，先停止切换，复查仍只有原三个 Codex 桥接引用后保留更新并继续；未覆盖配置或停止进程。原官方窗口和 tiantian 窗口保持运行，Claude 正在使用的进程仍在；期间一份 Claude 进程由其他操作换新，不把原 PID 全部不变作为本批结论。profiles.json 仅 zzzcoding666 使用时间更新，账号映射仍未创建，本机市场路径补丁未变。
+- 保存边界：本批汇总 `E:/ApiAgentData/migrations/20261117-batch-api/batch-verification.json`，每实例证据在相邻 `20261117-<ID>/`，C 原件在 `C:/Users/SFM/.codex-api/migration-backups/20261117-<ID>/`，全部保留、未释放备份占用的 C 空间。AnyRouter 的根 home 与公共登记混用，三个 Claude 桥接 API 及 CC 正在调用的 wup 保留原处，后续需分别处理。未操作界面、重启用户进程、删除、提交或推送。
+
+### 2026-11-17：改选 tiantiansub2api 完成 E 盘后台试迁验证
+
+- 修改简介：用户确认 CC 正在调用 wupanyu24，暂缓该账号迁移，改将已退出且无 ApiClaude 桥接依赖的 tiantiansub2api 的 home、Desktop、VS Code 数据切至 E:/ApiAgentData；原 C 路径保留兼容联接，原件移入独立回退目录。此次沿用已验证的外部路径代码，没有扩大迁移或修改账号映射。
+- 修改原因：按用户最新选择验证常用 API 实例，同时保持运行中的 CC、wupanyu24 和默认官方窗口可继续使用。
+- 验证情况：6,704 个文件复制前后 SHA-256 一致，SQLite 完整性、登录及路径检查通过；官方内核读取 87 条旧聊天、抽查恢复 3 条，87 条归档状态不变，原安装入口真实请求成功且新聊天写入 E。保留 845 张内嵌图片；34 次本地图片引用对应的 30 个 Temp 文件迁移前已缺失，无新增缺失。工作副本的 259 个文件、16 项未提交状态、HEAD、Git 管理文件和登记均未变，C 旧入口与 E 实体路径均可读取。访问规则和所有者核对通过，38 个保留旧继承权限的组件路径改为同等显式规则，后续不继承父目录 ACL 变化；差异详见本地证据。源码此前全量 569 passed、38 skipped、319 subtests passed，本批无源码变动；diff 检查通过。Desktop/VS Code 实际界面与插件交互尚待用户验收。
+- 保存边界：C 原件在 `C:/Users/SFM/.codex-api/migration-backups/20261117-tiantiansub2api/{home,desktop,vscode}`，6,704 个回退文件复核未变；证据及回退预检脚本在 `E:/ApiAgentData/migrations/20261117-tiantiansub2api/`。登记仅目标使用时间更新；Claude 配置及本机市场补丁哈希不变，两份 Claude 与原官方窗口进程仍运行。wup 原目录仍在 C，E 准备副本不可直接激活。未操作窗口、停止进程、删除、提交或推送，C 盘备份空间尚未释放。
+
+### 2026-11-17：准备迁移 wupanyu24 登录账号，等待后台调用暂停
+
+- 修改简介：按用户最新指定，为具名 ChatGPT 账号增加独立 `account-storage.json` 外部目录选择；账号启动、分享、占用检查与归档统一使用新路径，默认官方账号和未选择的账号保持原路由。已部署两个相关模块并制作 wupanyu24 的 E 盘准备副本，尚未创建账号映射、迁移登录凭据或切换 C 盘目录。
+- 修改原因：用户改选最近在用的 wupanyu24 登录账号作为验收对象。准备期间多次捕获该账号的 CLI 调用及源目录写入，调用链继承 ApiClaude AnyRouter 的环境；为遵守不影响运行中 ApiClaude 的要求，暂缓最终复制和切换，等待用户暂停调用方。
+- 验证情况：完整 pytest 569 passed、38 skipped、319 subtests passed；预加载安装版模块专项 68 passed、22 subtests passed；Python 3.10 语法与 diff 检查通过。首轮复制 7,940 个文件 SHA-256 与 SQLite 完整性通过，随后源端日志、模型缓存发生更新且 SQLite 临时文件释放；更新副本时再次遇到活动 CLI 的文件锁，因此首轮数据验证不代表当前副本可切换。访问权限仍在核对，SYSTEM/沙盒所有者不强制改写；新目录登录与真实请求尚未验证。
+- 保存边界：源码及安装更新保留原有 Claude 多密钥和本机市场路径补丁；安装备份 `C:/tools/backups/account-storage-20261117-003813/`，准备证据 `E:/ApiAgentData/migrations/20261117-account-wupanyu24/`。原账号仍为 C 盘实体目录，未停止进程、操作窗口、删除文件、提交或推送；此前 API 单实例试迁及其回退副本保持现状。
+
+### 2026-11-16：API 数据根目录支持与单实例 E 盘试迁
+
+- 修改简介：新增 `codex_api_storage.py`，用独立的 `api-storage.json` 按 API ID 选择外部数据根目录，统一 CLI、Desktop、VS Code、分享和桥接的路径；保留原登记、账号锁、凭据和订阅账号路由。已部署并将无运行进程、无 Claude 依赖的 `myxiaoji_sfm_gpt` 试迁到 `E:/ApiAgentData`，旧路径保留兼容联接，C 盘原件独立保留；其余实例未切换。
+- 修改原因：用户要求分批迁移 API 数据以释放 C 盘，先验证一个实例，保留回退副本且不影响运行中的 ApiClaude 和官方账号。初选测试实例原密钥返回 401，切换前改选可正常请求的实例。
+- 验证情况：完整 pytest 564 passed、38 skipped、314 subtests passed；预加载安装版模块的专项 36 passed、9 subtests passed；Python 3.10 语法与 diff 检查通过。复制前后 2,772 个文件 SHA-256 一致，权限、目录联接和 SQLite 完整性通过；官方内核读取/恢复 4 条旧聊天、保留 19 张内嵌图片，原安装入口真实请求成功，新聊天写入 E 盘。原件再次校验未变；两份 ApiClaude 和原官方窗口进程仍运行，Claude 配置及安装版本机市场补丁哈希不变。Desktop 实际界面和插件交互等待用户验收，尚未扩大迁移或释放 C 盘备份空间。
+- 保存边界：证据及回退预检脚本在 `E:/ApiAgentData/migrations/20261116-pilot-myxiaoji/`，C 盘原件在 `~/.codex-api/migration-backups/20261116-pilot-myxiaoji/`，安装备份在 `C:/tools/backups/api-storage-20261116-2310/`。无窗口操作、进程重启、删除、提交或推送；保留原有 Claude 多密钥未提交改动。另观察到具名订阅账号的使用时间在期间更新，其余登记配置未变，未覆盖该正常使用状态。
+
+### 2026-11-15：Claude 多密钥切换并导入已保存的 Codex 密钥
+
+- 修改简介：新增 `claude_api_keys.py` 与 `apiclaude keys add/list/use/import-codex`，导入支持只读预检；原生 Claude 节点的 CLI、VS Code、停止后的 Desktop 启动增加密钥选择，单密钥及非交互启动兼容原行为。复用节点历史及窗口路径，更新节点只更新所选密钥，注销清理该节点已登记凭据；Codex 导入为独立加密凭据，避免一侧更新或注销影响另一侧。补充 README 和 17 项回归。
+- 修改原因：用户要求给 apiclaude 补齐相同能力，并直接使用刚添加到 Codex AnyRouter 的两把密钥，无需重复输入。
+- 验证情况：完整 pytest 为 556 passed、38 skipped、305 subtests passed；预加载安装版实际模块后的专项为 94 passed、15 subtests passed；Python 3.10 语法及 diff 检查通过。验证导入、来回切换、取消/失败保护、并发配置合并及 CLI/VS Code/Desktop 启动前传值与路径；进程启动使用桩，未发送上游模型请求或重开实际 UI。
+- 本机配置与保存边界：已部署源码并给原生 AnyRouter 节点导入两把已存密钥，保留原 `account-1` 为当前选择，原有加密文件及 Codex 配置字节不变，Claude 除新增命名密钥登记外的节点设置和路径不变；两边分别记住选择。安装备份 `C:/tools/backups/claude-api-keys-20261115-175854/`，配置原文备份在本机 Claude backups 的 `claude-api-keys-20261115-175915/config.json`。保留安装版市场路径补丁；未操作运行窗口，本批未提交或推送。
 
 ### 2026-11-15：同一 API 配置保存多把密钥并在启动时选择
 

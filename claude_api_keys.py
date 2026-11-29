@@ -2,19 +2,36 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from getpass import GetPassWarning
 import sys
 from typing import Any, Callable, Iterator
 import uuid
 import warnings
 
-from codex_api_keys import ApiKeyError, prompt_key_choice, saved_keys, validated_key_name
+from codex_accounts import registry_profiles
+from codex_api_keys import ApiKeyError, _read, prompt_key_choice, saved_keys, validated_key_name
 from secure_store import SecureStore, SecureStoreError
 
 
 def node_keys(node: dict[str, Any]) -> list[dict[str, str]]:
-    return saved_keys(node, active_field="credential_id")
+    if "api_keys" not in node:
+        return saved_keys(node, active_field="credential_id")
+    if "apiKeys" in node:
+        raise ApiKeyError("Claude node has two saved key lists; both were retained.")
+    entries = node["api_keys"]
+    if not isinstance(entries, list) or any(not isinstance(item, dict) for item in entries):
+        raise ApiKeyError("Invalid saved Claude API key list; node was retained.")
+    normalized = [{"name": item.get("name"), "credentialId": item.get("credential_id")} for item in entries]
+    return saved_keys({"apiKeys": normalized, "credentialId": node.get("credential_id")})
+
+
+def set_node_keys(node: dict[str, Any], entries: list[dict[str, str]]) -> None:
+    # Keep existing Windows installations able to read previously saved nodes.
+    if "api_keys" in node:
+        node["api_keys"] = [{"name": item["name"], "credential_id": item["credentialId"]} for item in entries]
+    else:
+        node["apiKeys"] = entries
 
 
 def _native_node(config: dict[str, Any], name: str, api: Any) -> dict[str, Any]:
@@ -23,6 +40,8 @@ def _native_node(config: dict[str, Any], name: str, api: Any) -> dict[str, Any]:
         raise ApiKeyError("Select an existing Claude API node.")
     if api.is_claude_codex_bridge(node):
         raise ApiKeyError("Manage bridge credentials with 'apicodex keys' on the linked Codex profile.")
+    if api.claude_node_isolation(node) == "isolated" and not api.is_safe_claude_node_home(name, node):
+        raise ApiKeyError("Refusing an unsafe Claude node home.")
     return node
 
 
@@ -49,11 +68,6 @@ def staged_credential(store: SecureStore, token: str) -> Iterator[str]:
         raise
 
 
-def _usable_key(store: SecureStore, reference: str) -> None:
-    if not store.get(reference).strip():
-        raise ApiKeyError("The selected API key is empty.")
-
-
 def _add(name: str, label: str, api: Any) -> None:
     label = validated_key_name(label)
     initial = _native_node(api.load_claude_config(), name, api)
@@ -61,20 +75,90 @@ def _add(name: str, label: str, api: Any) -> None:
     entries = node_keys(initial) or [{"name": "account-1", "credentialId": active}]
     if any(item["name"].casefold() == label.casefold() for item in entries):
         raise ApiKeyError("That API key name already exists.")
-    _usable_key(api.SECRET_STORE, active)
+    _read(active, api)
     token = api.clean_hidden_prefix(read_hidden_key(api.getpass, "API key (hidden): "))
-    if not token.strip():
-        raise ApiKeyError("API key cannot be empty.")
+    if not token.strip() or token == api.CODEX_API_AUTH_MARKER:
+        raise ApiKeyError("API key cannot be empty or a placeholder.")
     with api._claude_config_lock():
         config = api._read_claude_config()
         node = _native_node(config, name, api)
         if node != initial:
             raise ApiKeyError("Claude node changed during key entry. Reload and retry.")
         with staged_credential(api.SECRET_STORE, token) as reference:
-            node["apiKeys"] = [*entries, {"name": label, "credentialId": reference}]
+            set_node_keys(node, [*entries, {"name": label, "credentialId": reference}])
             node["credential_id"] = active
             api.write_json_atomic(api.CLAUDE_CONFIG_PATH, config)
     print(f"Saved API key '{label}' for Claude node '{name}'.")
+
+
+def import_codex(name: str, profile_name: str, api: Any, *, dry_run: bool = False) -> None:
+    initial = _native_node(api._read_claude_config(), name, api)
+    node_keys(initial)
+    profile = api.find_profile(registry_profiles(api), profile_name)
+    if (not profile or profile.get("type", "api_key") != "api_key"
+            or not api.is_safe_api_profile_home(profile)):
+        raise ApiKeyError("Select an existing, safe Codex API profile to import.")
+    incoming = saved_keys(profile) or [{
+        "name": "account-1",
+        "credentialId": profile.get("credentialId") or api.codex_credential_id(profile),
+    }]
+    if dry_run:
+        print(f"Would import into Claude node '{name}': {', '.join(item['name'] for item in incoming)}")
+        return
+    source_values = [_read(item["credentialId"], api) for item in incoming]
+    with api._claude_config_lock():
+        config = api._read_claude_config()
+        node = _native_node(config, name, api)
+        if node != initial:
+            raise ApiKeyError("Claude node changed during key import. Reload and retry.")
+        active = node.get("credential_id") or api.claude_credential_id(name)
+        registered = node_keys(node)
+        existing = registered or [{"name": "account-1", "credentialId": active}]
+        old_values = {item["credentialId"]: _read(item["credentialId"], api) for item in existing}
+        planned = []
+        used = set()
+        for item, value in zip(incoming, source_values):
+            label = item["name"]
+            current = next((old for old in existing if old["name"].casefold() == label.casefold()), None)
+            if registered and current is not None:
+                reference = current["credentialId"]
+                if old_values[reference] != value:
+                    raise ApiKeyError("A Claude API key name has a different value; choose different names before importing.")
+            elif not registered:
+                reference = active if active not in used and old_values[active] == value else None
+            else:
+                reference = None
+            if reference:
+                used.add(reference)
+            planned.append((label, reference, value))
+        retained = [item.copy() for item in existing if item["credentialId"] not in used]
+        labels = {item["name"].casefold() for item in incoming}
+        for item in retained:
+            if item["name"].casefold() in labels:
+                label = "previous-key"
+                suffix = 2
+                while label.casefold() in labels:
+                    label = f"previous-key-{suffix}"
+                    suffix += 1
+                item["name"] = label
+            labels.add(item["name"].casefold())
+        with ExitStack() as credentials:
+            imported = []
+            for label, reference, value in planned:
+                if reference is None:
+                    reference = credentials.enter_context(staged_credential(api.SECRET_STORE, value))
+                imported.append({"name": label, "credentialId": reference})
+            entries = [*imported, *retained]
+            if entries != registered:
+                set_node_keys(node, entries)
+                node["credential_id"] = active
+                api.write_json_atomic(api.CLAUDE_CONFIG_PATH, config)
+        # If read-back fails after publication, retain the keys the registry may now reference.
+        if entries != registered:
+            saved = api._read_claude_config()["nodes"][name]
+            if saved.get("credential_id") != active or node_keys(saved) != entries:
+                raise ApiKeyError("Could not verify Claude API key metadata; credentials were retained.")
+    print(f"Imported saved key names into Claude node '{name}'. Its current key and conversation paths are unchanged.")
 
 
 def _select(
@@ -91,7 +175,7 @@ def _select(
         if entry is None:
             raise ApiKeyError("Saved API key name not found.")
         selected = entry["credentialId"]
-        _usable_key(api.SECRET_STORE, selected)
+        _read(selected, api)
         if selected != active:
             node["credential_id"] = selected
             api.write_json_atomic(api.CLAUDE_CONFIG_PATH, config)
@@ -134,6 +218,10 @@ def main(args: list[str], api: Any) -> int:
         sub.add_argument("node")
         if command != "list":
             sub.add_argument("name")
+    importer = commands.add_parser("import-codex")
+    importer.add_argument("node")
+    importer.add_argument("profile")
+    importer.add_argument("--dry-run", action="store_true")
     try:
         options = parser.parse_args(args)
     except SystemExit as exc:
@@ -141,6 +229,8 @@ def main(args: list[str], api: Any) -> int:
     try:
         if options.command == "add":
             _add(options.node, options.name, api)
+        elif options.command == "import-codex":
+            import_codex(options.node, options.profile, api, dry_run=options.dry_run)
         elif options.command == "use":
             api.load_claude_config()
             _select(options.node, options.name, api)

@@ -1,10 +1,11 @@
-# apiagent / apicodex / apiclaude
+# apiagent / apicodex / apiclaude / apiagy
 
-Cross-platform API profile launchers for Codex CLI and Claude Code.
+Cross-platform API profile launchers for Codex CLI and Claude Code, plus a Windows launcher for Antigravity.
 
 - `apicodex` manages Codex API and named ChatGPT profiles under `~/.codex-api`.
 - `apiclaude` manages Claude Code API nodes in `~/.apiclaude_config.json`.
 - `apiagent` is a shared entrypoint for both.
+- `apiagy` manages isolated Google logins and AnyRouter Gemini API profiles on Windows.
 
 The Python CLI launchers protect API keys and tokens with Windows DPAPI or the
 macOS login Keychain. Their JSON/TOML config files contain only profile metadata
@@ -35,6 +36,184 @@ python --version
 codex --version
 claude --version
 ```
+
+## Antigravity accounts and AnyRouter on Windows
+
+Run `apiagy.bat` from the checkout, or `apiagy` if the launcher is on PATH.
+The CLI uses the installed `agy.exe` on PATH, and Desktop uses the installed
+official Antigravity app. Updates made through the official installation take
+effect on the next `apiagy` launch. The managed data directory under `~/.apiagy`
+requires Windows EFS support.
+
+```powershell
+apiagy account import-windows A
+apiagy account login B
+apiagy
+```
+
+`import-windows` saves the existing native login under the supplied name. `login`
+opens the official Antigravity authorization flow. A previously created and
+EFS-encrypted native login file can be saved with `apiagy account import-encrypted
+NAME FILE`.
+
+- `[0] Default` opens an A/B account menu and uses the **real official environment**.
+  It switches the native Windows login and keeps the official CLI history at
+  `~/.gemini/antigravity-cli`. It does not create a new history snapshot.
+- `[1] A`, `[2] B`, and other named profiles start with empty histories and keep
+  their own conversations. Two different named accounts can run at the same time.
+
+Use `apiagy default B -- --continue` to resume the latest default conversation
+with B, or `apiagy B -- --continue` to resume the latest conversation in B's own
+profile. The launcher serializes use of a shared profile or of the same account.
+It keeps saved credentials in `SecureStore` and only stages an EFS-encrypted
+native login file for the running `agy` process. A refreshed login is saved before
+that file is removed. Default uses Windows Credential Manager instead of a staged
+file and requires the official App/CLI to be stopped before switching accounts.
+If the launcher exits unexpectedly, the encrypted file can
+be recovered on the next launch once the previous process has exited.
+
+### Google Desktop accounts and official Default
+
+The same menu is available through `apiagy --desktop`:
+
+```text
+[0] Default (official history) -> A / B
+[1] A
+[2] B
+[3] AnyRouter (when configured)
+```
+
+```powershell
+apiagy --desktop
+apiagy --desktop A
+apiagy --desktop default B
+```
+
+Default launches the unmodified official App with its existing window profile and
+`~/.gemini/antigravity` history. Selecting A or B underneath Default changes the
+native Windows login, while preserving each official surface's existing history.
+The previous login is retained in SecureStore before switching. Running official
+App/CLI processes block the switch; the launcher does not close them. The old
+managed Default snapshot from earlier launcher versions remains untouched at
+`~/.apiagy/profiles/default`, and is no longer the Default menu's active history.
+
+The outer A/B entries use `~/.apiagy/profiles/<account>` as their home. A verified
+Windows junction maps `.gemini/antigravity` to that same account's existing
+`.gemini/antigravity-cli` directory, so Desktop and CLI read and write the same
+conversations without copying databases. A and B remain separate; their Electron
+window data lives in `~/.apiagy/desktop/accounts/<account>/electron`.
+The same account's CLI and Desktop take turns using the history and credentials;
+different accounts can run concurrently. Existing conflicting directories are
+retained and reported instead of replaced.
+
+Named Desktop credentials are staged only in EFS-encrypted files while the App
+runs, checked against the selected identity, and saved back to SecureStore before
+cleanup. A surviving native backend blocks cleanup/relaunch. After an interrupted
+worker, verified credentials can be recovered; the previous encrypted staging
+files are retained under that Desktop profile's `recovered` directory.
+Both A/B logins, concurrent native App workers in no-window mode, Desktop-to-CLI
+listing/loading, and CLI-to-Desktop sidebar history/reply visibility have been
+verified. The official Default switch has not been exercised against a live user
+window; its running-process guard and Windows credential round trip were verified
+without changing the original login.
+
+### AnyRouter Gemini Neon
+
+Import the keys already saved under the Codex `anyrouter` profile:
+
+```powershell
+apiagy api import-codex anyrouter --dry-run
+apiagy api import-codex anyrouter
+apiagy
+# Or open the API profile directly:
+apiagy anyrouter
+apiagy anyrouter -- --continue
+apiagy api list
+apiagy api use anyrouter account-2
+```
+
+The main menu adds `AnyRouter (isolated API history)` after the Google accounts.
+Interactive launches offer the imported key names; Enter keeps the last selection
+and `q` cancels. Noninteractive launches use that saved selection. Both keys share
+the AnyRouter history under `~/.apiagy/api-profiles/anyrouter`, separate from
+Google A/B, managed Default, and ordinary `agy`. A Google login is not required.
+`apiagy any` is also accepted unless that name belongs to an existing Google account.
+
+The initial model is agy's built-in `Gemini 4 Neon (Medium)` at
+`https://anyrouter.top`, using the native Gemini API mode. `/model` can change the
+model within this profile. The CLI adds the Gemini API path itself;
+the base URL does not include `/v1`. User theme, trust, and other settings remain
+in this API profile. API keys are copied into independent SecureStore entries,
+read back for verification, and passed only through the child's environment.
+The Codex/Claude selections and credentials are not changed. Re-import refuses
+to overwrite an existing API profile. Changing or removing the source keys later
+does not update these independent copies.
+
+Only one process may use the AnyRouter history at a time. Google profiles can run
+alongside it. `--settings`, login/storage overrides, and remote-agent options are
+rejected for this managed API entry to preserve its authentication and data scope.
+Upstream availability and tool support still depend on the selected key and model.
+Configuration follows Google's [API authentication](https://antigravity.google/docs/install?tab=cli)
+and [settings schema](https://antigravity.google/schemas/v1/settings.json).
+
+### AnyRouter Desktop on Windows
+
+With the same imported keys, select AnyRouter in the Desktop menu or launch its
+separate Desktop profile directly:
+
+```powershell
+apiagy --desktop
+# Direct AnyRouter entry:
+apiagy anyrouter --desktop
+# Choose a saved key explicitly:
+apiagy --desktop --key account-2
+```
+
+After choosing AnyRouter, interactive startup offers both key names. Desktop remembers its own last
+selection; `apiagy api use` continues to select the CLI key independently.
+Both Desktop keys share `~/.apiagy/desktop/anyrouter/home`; the Electron window,
+cache and logs use the adjacent `electron` directory. This Desktop history is
+separate from the AnyRouter CLI, Google A/B, managed Default, and ordinary agy.
+Close only the AnyRouter Desktop window before changing its key. Starting it
+again while it is running refuses without activating or changing other windows.
+
+The app uses its native
+[Enterprise Gateway](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)
+with the native thinking levels in the model selector:
+
+| Model | Thinking levels |
+| --- | --- |
+| Gemini 4 Neon | Low, Medium, High, XHigh (Extra) |
+| Gemini 4 Carbon | Low, Medium, High |
+
+These levels are recognized by the installed app and match Google's
+[model guidance](https://antigravity.google/docs/models). The native backend sends
+the selected `thinkingLevel` to the corresponding base model; the gateway preserves
+it. Neon High remains the initial default, and saved model choices are preserved. Updated
+model choices take effect on the next launch; an already running instance is not
+reconfigured or restarted. Availability of either model depends on AnyRouter.
+A small authenticated loopback gateway converts
+protobuf JSON integer strings in tool schemas (such as `maxItems: "12"`) to
+numbers accepted by AnyRouter. It preserves the tool definitions and streams
+Gemini responses; no OpenAI protocol conversion or application patch is used.
+The upstream key stays in SecureStore and the background worker's memory;
+Desktop receives only a temporary local gateway token. Only the configured Neon
+and Carbon model routes are allowed. The worker runs without
+a console and shuts down its gateway when this app process exits.
+
+The profile uses EFS and isolated home/application/cache/temp paths. Its automatic
+app updates and background-on-close setting are disabled so closing the window
+exits this instance and it does not update the shared app installation.
+The launcher checks the running backend's gateway authentication and model list.
+A machine-wide Antigravity administrator policy blocks this launcher. Google
+login data and existing app windows are not
+copied, stopped, or reconfigured. Validation includes both keys continuing one
+native Desktop-backend conversation, a real installed app window, and a file
+read tool call through that window's backend. Carbon's native model listing and
+all seven thinking-level request paths have been checked with an isolated native
+backend. Minimal real requests succeeded at all four Neon levels. Carbon still
+returned an empty upstream response in the latest check, so successful Carbon
+generation has not been verified. Optional app features have not been individually tested.
 
 ## Sync API upstreams between devices
 
@@ -614,6 +793,7 @@ PATH, or add the repository folder to PATH:
 apiagent.bat
 apicodex.bat
 apiclaude.bat
+apiagy.bat
 ```
 
 Keep the `.bat` launchers beside `apiagent.py` and all root-level Python modules.
@@ -707,6 +887,60 @@ apicodex keys use anyrouter account-2
 the other saved keys. Adding a name that already exists is rejected. A missing
 or unreadable selected key does not fall back to another key. Switching named
 keys also causes the local model catalog to be checked with the selected key.
+
+### Optional API data location
+
+The launcher can route individually migrated API profiles to another local
+data root. The opt-in file is `~/.codex-api/api-storage.json`:
+
+```json
+{"version": 1, "root": "E:/ApiAgentData", "profiles": ["example-profile"]}
+```
+
+Listed API IDs use `<root>/profiles/<id>`, `<root>/desktop/<id>` and
+`<root>/vscode/<id>`. CLI, Desktop, VS Code, conversation sharing and Claude
+bridges resolve the same profile home. Unlisted profiles retain their existing
+locations. The registry, account operation locks, subscription accounts,
+default account homes and launcher credential store stay in their original
+locations. An unavailable or redirected external root fails closed.
+
+For a legacy API whose registered home is `.` and shares the registry directory,
+`"keepRootHome": true` in the API storage file keeps its home, database,
+configuration and authentication at the original root, while routing its Desktop
+and VS Code data externally. Its large data subdirectories must be migrated
+individually with verified compatibility junctions; the launcher does not create
+them. `<root>/profiles/<id>` must still exist as a real data directory. This
+option only affects selected root API profiles; other API and account routes
+are unchanged, and account storage does not support this option.
+
+This setting only switches routing; it does **not** copy data. Before enabling
+an ID, stop that API instance and check bridge/vision dependencies. Copy and
+verify the complete home and application data, including SQLite WAL/SHM files,
+permissions and links. Retarget links inside the copied home. Keep a verified
+rollback copy and compatibility paths for old absolute chat/attachment paths;
+the configured external home itself must be a real directory, not a junction.
+Existing worktrees need a separate Git registration check. Validate old chats,
+authentication, plugins and new writes before migrating another profile.
+
+To roll back, stop only the affected instance, preserve its new external data,
+restore the original directories and compatibility paths, then remove that ID
+from the routing file. Never overwrite a newer conversation with the backup.
+
+Named ChatGPT subscription accounts require a separate explicit opt-in in
+`~/.codex-api/account-storage.json`, using their registered account IDs:
+
+```json
+{"version": 1, "root": "E:/ApiAgentData", "profiles": ["chatgpt-example-account-id"]}
+```
+
+Their existing `accounts/<name>` home suffix is preserved under the new root;
+Desktop data uses `<root>/desktop/<account-id>`. Account login, busy checks,
+resource sharing and archiving follow these paths. API settings never opt an
+account in. The default official account and unlisted accounts keep their
+original locations. Before switching a Windows account, verify that its
+encrypted authentication is accessible from the new physical home: Windows
+credential entries are scoped to that location. Preserve the original encrypted
+store and its credential entry for rollback; never export tokens to plaintext.
 
 ### Refresh Codex model catalogs
 
@@ -1265,29 +1499,43 @@ The isolated directory follows the node name, not the base URL or token, so
 editing a node's credentials — or changing the upstream behind a local proxy —
 never affects its local workspace.
 
-### Multiple API keys for one Claude node
+### Multiple API keys with the same Claude history
 
-Save a second key on the existing native AnyRouter node:
+Native Claude nodes support the same startup key picker as Codex profiles.
+To reuse keys already saved in a Codex profile:
 
 ```powershell
-apiclaude keys add anyrouter account-2
+apiclaude keys import-codex anyrouter anyrouter --dry-run
+apiclaude keys import-codex anyrouter anyrouter
 apiclaude keys list anyrouter
-apiclaude --api-profile anyrouter
 ```
 
-Enter the second key at the hidden prompt. The original key remains selected
-as `account-1`. Key values stay in SecureStore. Both keys use the same node,
-Claude Code history, and Desktop and VS Code data directories.
+The first name is the Claude node, the second is the Codex profile. Importing
+copies the saved keys into independent encrypted Claude credentials without
+asking for them again. Codex and Claude remember their choices independently;
+changing or removing a key in one tool does not invalidate the other tool's
+copy. A matching existing Claude key is retained, and the current selection,
+node settings, and conversation directories stay the same. Repeating the same
+import makes no changes. Conflicting named keys are rejected; an unmatched
+previous single key is retained as `previous-key` rather than overwritten.
 
-Interactive launches of Claude Code, Claude Desktop, and VS Code show the saved
-key names for nodes with multiple keys. Press Enter to reuse the previous choice,
-or choose a different key by number or name. Non-interactive launches use the
-saved choice. To set it ahead of time, run `apiclaude keys use anyrouter account-2`.
-Close the existing client before relaunching with the new key.
+You can also add a key at a hidden prompt or preselect one for a script:
 
-`apiclaude --api-add --api-profile anyrouter` replaces the selected key when you
-provide the existing base URL. The other saved keys remain available. For a
-Codex bridge node, manage keys with `apicodex keys` on its linked profile.
+```powershell
+apiclaude keys add anyrouter account-3
+apiclaude keys use anyrouter account-2
+apiclaude --api-profile anyrouter
+apiclaude --desktop --api-profile anyrouter
+```
+
+Interactive CLI, VS Code, and stopped Desktop launches show the saved key
+names after node selection. Enter keeps the last choice; non-interactive
+launches use it without prompting. Exit and relaunch that node's client to
+apply a different key. An already running Desktop stays running with its
+existing key. Missing or unreadable selected keys do not fall back to another
+key. Updating a multi-key node through `--api-add` with the existing base URL
+replaces only its selected key. Codex/CPA bridge nodes continue to use their referenced Codex
+profile's credentials; the Claude key commands apply to native API nodes.
 
 ### Shared Claude MCP Servers
 

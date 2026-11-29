@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import uuid
 import warnings
 
+from claude_api_keys import node_keys, set_node_keys
 from codex_accounts import operation_lock, registry_profiles
 from codex_api_keys import saved_keys, validated_key_name
 from secure_store import SecureStoreError
@@ -73,7 +74,7 @@ def _text(value: Any, limit: int) -> str:
 
 def _local_keys(api: Any, family: str, name: str, record: dict) -> tuple[dict[str, str], str]:
     field = FIELDS[family][1]
-    entries = saved_keys(record, active_field=field)
+    entries = node_keys(record) if family == "claude" else saved_keys(record)
     if entries:
         keys = {entry["name"]: entry["credentialId"] for entry in entries}
         active = next(label for label, ref in keys.items() if ref == record[field])
@@ -277,8 +278,12 @@ def _commit(api: Any, entry: dict, registry: Any, existing: dict | None,
                 raise SyncError("Could not verify the saved API key.")
         combined = {**refs, **new_refs}
         record[FIELDS[family][1]] = combined[active]
-        if len(combined) > 1 or (existing or {}).get("apiKeys") or active != "account-1":
-            record["apiKeys"] = [{"name": label, "credentialId": ref} for label, ref in combined.items()]
+        if len(combined) > 1 or "apiKeys" in record or "api_keys" in record or active != "account-1":
+            keys = [{"name": label, "credentialId": ref} for label, ref in combined.items()]
+            if family == "claude":
+                set_node_keys(record, keys)
+            else:
+                record["apiKeys"] = keys
         if family == "codex":
             if existing is None:
                 home = api.codex_profile_home(record)
