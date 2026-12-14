@@ -6,6 +6,7 @@ from typing import Any
 import uuid
 
 import codex_accounts as accounts
+import profile_archive
 
 DEFAULT = {"id": "official-default", "name": "Official login", "type": "official_default"}
 CANCEL = {"type": "menu_cancelled"}
@@ -13,12 +14,16 @@ CANCEL = {"type": "menu_cancelled"}
 
 def choose(profiles: list[dict[str, Any]], api: Any) -> dict[str, Any]:
     while True:
-        apis = [p for p in profiles if p.get("type", "api_key") == "api_key"]
+        visible = profile_archive.codex_view(api.CODEX_PROFILES_PATH, profiles)
+        apis = [p for p in visible if p.get("type", "api_key") == "api_key"]
         print("Choose Codex profile")
         print("[0] Account login")
-        api.show_codex_profiles(apis)
+        if apis:
+            api.show_codex_profiles(apis)
+        if len(visible) < len(profiles):
+            print(f"Archived: {len(profiles) - len(visible)} (apicodex list --archived)")
         print("[a] Add API profile   [q] Quit")
-        recent = max(profiles, key=lambda p: p.get("lastUsedAt") or "", default=None)
+        recent = max(visible, key=lambda p: p.get("lastUsedAt") or "", default=None)
         default = str(apis.index(recent) + 1) if recent in apis else "0"
         choice = input(f"Choose number or name [{default}]: ").strip() or default
         if choice.lower() == "q":

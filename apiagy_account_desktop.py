@@ -268,6 +268,7 @@ class AccountDesktop(Desktop):
 
 
 def account_command(root: Path, args: list[str]) -> int:
+    from apiagy_api import ApiProfiles
     from apiagy_desktop import api_command
     manager = Accounts(root, Path.home() / ".gemini" / APP_DIR)
     names = manager.names()
@@ -286,7 +287,7 @@ def account_command(root: Path, args: list[str]) -> int:
         name = select(
             names,
             shared_available=bool(names),
-            api_available=(root / "api-profiles/anyrouter.json").exists(),
+            api_available=ApiProfiles(root).visible(),
             labels=labels,
         )
     if name is None:

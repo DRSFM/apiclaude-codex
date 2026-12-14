@@ -32,11 +32,66 @@
 
 ## 协作修改记录
 
+### 2026-12-14 合并远端桌面更新与本机启动器功能
+
+- **修改简介** 在 `76773c2` 上合入三套启动器的 API 归档与恢复、Codex 桌面偏好和全局规则同步、Claude 更新校验与回滚。保留 `apicodex --help` 和 Antigravity 账号标签，补测隐藏 AnyRouter 时的桌面菜单。
+- **修改原因** 两端都改动了命令分发、桌面菜单和协作记录，需要保留双方功能与记录。
+- **验证情况** Windows 全量 736 项通过、38 项跳过，专项 106 项通过。Python 3.10 语法、PowerShell 解析、三个启动器帮助和 Git 差异检查通过。
+- **本机规则** 按用户授权，GitHub 小流量查询及增量传输可使用现有代理。大文件、批量下载和明确要求直连的任务沿用原规则。已核对本机全局 `AGENTS.md` 与 18 份副本一致。
+
+### 2026-12-14：更新 zzzcoding666 桌面设置和上游模型目录
+
+- 修改简介：同步官方字号、系统配色和上下文显示，保留本机完全访问。按用户指定，只显示新密钥返回的 GPT-6.3 Astra、GPT-6.2 Sol 和 GPT-5.3 Codex Spark，默认 GPT-6.3 Astra / xhigh。
+- 修改原因：原密钥在模型接口返回 HTTP 401，原默认模型未列入新目录。用户通过本机遮蔽输入框提供新密钥，验证后更新加密存储和该实例的系统凭据。
+- 验证情况：真实模型接口和常规刷新预览通过，CLI 与桌面后端在隔离环境中均仅列出三个模型，配置、推理档位和登录状态读回通过。未向模型发送生成请求，未打开或重启桌面窗口。
+- 保存边界：旧 15 项模型目录、刷新信息和默认选择保存在 `~/.codex-api/configuration-backups/zzzcoding666-models-20261214-120223-341849/`，旧偏好保存在 `~/.codex-api/configuration-backups/defaults-20261214-115957-721920/`。未修改启动器代码、其他上游或聊天历史。
+
+### 2026-12-14：为 apicodex 新增官方桌面偏好初始化和全局规则同步
+
+- 修改简介：新增 `apicodex defaults` 并在本机启用。新建或导入 API 配置时初始化桌面外观、推理设置和本机权限，显式或导入的推理强度优先。后续启动只刷新全局 `AGENTS.md`，保留各实例的个人偏好。
+- 修改原因：减少逐个上游重复设置的操作。已有实例中只为 chatflowsai 应用偏好，保留 keyruo 的设置。17 个 API 配置（含 11 个归档项）和 1 个具名账号均已同步官方全局规则。
+- 验证情况：专项 8 项通过，两次全量均为 703 passed、38 skipped。18 份规则逐字节一致，仓库外复检无待改项。隔离桌面后端读回字号 16/16/11、系统配色、默认 xhigh 和 Astra 七档推理，目标本机权限读回 full-access，其他 39 项桌面状态未变。
+- 保存边界：仅同步本机桌面的权限选择，保留确认提示和 CLI 权限策略。旧设置与旧规则备份在 `~/.codex-api/configuration-backups/defaults-20261214-092138-*/`。未重启运行中的实例，未验证重开后的实际界面或上游各档推理请求。
+
+### 2026-12-14：修正 keyruo 和 chatflowsai 的 Astra 上下文窗口
+
+- 修改简介：按本机 Codex CLI 0.177.4 内置目录，仅更新两个 API Profile 的 `models.json` 中 `gpt-6.3-astra` 的默认窗口至 272000、最大窗口至 872000。原文件保存在 `~/.codex-api/configuration-backups/astra-context-20261214-090002/`。
+- 修改原因：两个节点仍沿用旧目录的 128000 回退值，按 95% 计算只有 121600 个可用 token。
+- 验证情况：隔离目录与本机模拟接口复现旧值 121600，CLI 和桌面端自带后端分别加载两份新目录，四次测试的启动事件和用量回报均为 258400。复检无待改字段，登记文件、两个配置文件和其他节点目录哈希不变。未重启桌面端，未向真实上游请求或验证其长上下文上限。
+
+### 2026-12-14：Codex 同上游使用原生子代理，另开聊天和 CLI 保持可见
+
+- 修改简介：更新本机 `~/.agents/skills/codex-tui`。同一 API Profile 的委派沿用原生子代理，“另开对话”在目标桌面建聊，CLI 新建或恢复必须核实当前聊天右侧终端。旧的内部终端直接启动会被拒绝。
+- 修改原因：keyruo 缺少订阅账号标识，旧路由误选内部 TUI，用户无法看到执行过程。
+- 验证情况：21 项路由和隔离检查、9 项桌面检查、5 项面板检查通过。实测 keyruo 历史读取、当前聊天右侧终端绑定和无模型命令回读。桌面新建和 CLI 启动参数使用模拟验证，未派真实任务。
+- 保存边界：Claude、Antigravity 及共用脚本等 62 个文件哈希一致。原有任务未中断，技能备份和检查脚本保存在 `~/.agents/backups/codex-tui-visible-20261213-235831/`。
+
 ### 2026-12-14 合并本机启动器改动与仓库已有功能
 
 - 修改简介：收录 apicodex 帮助、具名账号的内置插件市场路径修复、apiagy 账号菜单与窗口标签、官方插件及规则同步、流式首段等待和通用工具接入。保留独立插件和本地设置，核对插件清单中的目录边界。
 - 修改原因：安装版有尚未进入仓库的功能，仓库同时包含更新的跨设备同步和多密钥兼容代码。按功能合并，避免用旧安装文件覆盖新版逻辑。
 - 验证情况：Windows 全量 705 passed、38 skipped、324 subtests，专项 73 passed。Python 3.10 语法、PowerShell 7 解析和 Git 差异检查通过。用临时账号目录和模拟窗口验证本批合并，未启动真实窗口或改动本机安装。
+
+### 2026-12-13：补齐 keyruo 桌面端的看板项目与侧栏分组
+
+- 修改简介：通过官方 `--open-project` 在现有 keyruo 实例添加看板目录，用 app-server 把原对话关联到桌面创建的项目，清理先前导入且已确认空置的临时项目。
+- 修改原因：用户确认单独导入后侧栏未出现项目和对话。此版本单独维护桌面项目清单，并将添加目录前已存在的对话标记为无项目。
+- 验证情况：备份后在独立桌面偏好库 `.codex-global-state.sqlite` 中更新分组、无项目列表、项目顺序和展开状态。读回桌面项目与后端 ID 映射一致，目录和项目筛选均命中原对话，旧项目分组不变，偏好库完整性检查通过。
+- 窗口验收：将原对话链接交给 keyruo 实例后，用户截图确认已打开对话并显示历史。左侧项目仍为「暂无聊天」，CLI 持有写入权，桌面端暂时只读。未重启实例或中断任务。
+- 保存边界：未手工改写会话库或来源。四项偏好原值保存在本机 `~/.codex-api/configuration-backups/keyruo-sidebar-01a26ffd-7a73-7122-8357-4c20554035a3.json`。
+
+### 2026-12-13：将本地模型训练看板加入 keyruo 桌面项目
+
+- 修改简介：通过 keyruo 的官方 app-server 导入项目目录和既有 CLI 对话「开发中文本地模型训练看板」，保留原会话 ID 和历史。
+- 修改原因：独立对话所在的同级目录尚未登记到该桌面实例，用户希望从侧栏项目找到它。
+- 验证情况：重新连接后按项目、目录和两者组合查询均返回原对话，当前账号筛选也通过，父对话归属未变。运行中的 keyruo 桌面端已重新请求会话列表，未重启实例，侧栏实际显示尚未核实。
+
+### 2026-12-13：三个启动器支持本机 API 归档与恢复
+
+- 修改简介：新增 `archive`、`restore`、`list --archived` 和 `list --all`，apiagy 通过 `api` 子命令管理。启动菜单、默认同步和 Codex 自动及批量模型刷新跳过归档项，按名启动和桥接仍可用。
+- 修改原因：按用户确认将本机 11 个 Codex 和 6 个 Claude 旧入口收起。Codex 保留 anyrouter、prism、tiantiansub2api、zzzcoding666，Claude 保留 anyrouter 和 anyrouter-neon，账号菜单照旧。
+- 验证情况：修正旧测试使用真实归档路径的问题后，Windows 全量 695 passed、38 skipped。仓库外命令读回名单、模拟各启动菜单选择与按名启动、恢复预览、Python 3.10 语法和 diff 检查通过。
+- 保存边界：归档状态只写入本机独立文件，三份原登记文件哈希一致。未删除历史或凭据，未切换账号、打开应用窗口、请求上游或同步到其他设备。
 
 ### 2026-12-13 同步官方 Antigravity 的通用技能和 Overleaf 到 AnyRouter 桌面
 
@@ -58,11 +113,42 @@
 - 修改原因：用户希望少记一个专用帮助选项，并升级本机终端使用的 Codex CLI。
 - 验证情况：全量 675 passed、38 skipped、324 subtests。安装版两种帮助输出一致，`exec --help` 继续显示原生帮助。`apicodex --up` 将官方 CLI 从 0.169.1 升至 0.174.0，直接运行及经 AnyRouter Profile 调用均读回 0.174.0。
 
+### 2026-12-03：配置 AnyRouter Neon CCFormat 的 Claude Code 入口
+
+- 修改简介：新增本机隔离节点 `anyrouter-neon`，默认使用 `gemini-4-neon-cc-format`。从现有 AnyRouter 节点加密复制两把已登记密钥，初始选择 `account-2`。
+- 修改原因：AnyRouter 的模型目录已列出该模型的 Anthropic 接口，用户希望在 Claude Code 里试用并保留独立会话。
+- 验证情况：`apiclaude --api-list` 可见新节点，Claude Code 2.1.332 通过 `apiclaude --api-profile anyrouter-neon` 实际调用 `Read` 并准确回复测试文件内容。核对其他节点和原选中节点一致。
+
 ### 2026-12-03：在 Claude Code 的 AnyRouter 节点加入 Gemini 4 Neon CCFormat
 
 - 修改简介：在 `~/.apiclaude/nodes/anyrouter/settings.json` 加入 `/model` 自定义选项 `Gemini 4 Neon (AnyRouter CCFormat)`，实际模型 ID 为 `gemini-4-neon-cc-format`。启动默认 `claude-fable-5-2[1m]`、节点登记和密钥选择保持原值。
 - 修改原因：用户希望在原有 AnyRouter 节点里试用上游新增的 Claude Code 兼容模型，沿用节点的聊天历史和已存密钥。
 - 验证情况：两把密钥的 `/v1/models` 均列出该 ID，Anthropic Messages 实际文本回复均通过。Claude Code 2.1.334 使用 account-1 调用 `Read`，正确返回临时测试文件内容。从安装版 CLI 初始化响应核对了保存后的菜单项，未操作交互窗口。原配置备份在 `~/.apiclaude/backups/anyrouter-neon-cc-format-20261203-011215-018073/settings.json`。无启动器源码改动。
+
+### 2026-11-29：将切换前的官方 Antigravity 账号登记为 A
+
+- 修改简介：将切换到 B 前保存在 SecureStore 的官方登录登记为 `apiagy` 账号 A。
+- 修改原因：用户希望以后通过 `apiagy` 在 A 与 B 之间切换，本次继续使用 B 启动官方 App。
+- 验证情况：`apiagy account list` 列出了 A 和 B；从 SecureStore 读回核对两项登录及原备份，确认 A 和 B 是不同账号。登记前后从 Windows 凭据管理器读回的官方登录均为 B。
+
+### 2026-11-29：将本机官方 Antigravity 登录切换到 B
+
+- 修改简介：按用户要求，通过 `apiagy default B` 将 Windows 凭据管理器中的官方 Antigravity 登录切换到 B，并在命令退出后保留。
+- 修改原因：用户希望随后点击官方 App 时直接使用 B 账号。
+- 验证情况：切换前确认官方进程已退出，且没有优先于 Windows 凭据的登录文件。官方 CLI 1.5.20 版本探测成功，退出后从 Windows 凭据管理器读回的登录与已登记 B 完全一致，先前登录从 SecureStore 备份读回一致。用户从原官方 App 入口打开，完成首次使用确认并确认当前账号为 B。
+
+### 2026-11-29：直连下载官方 CLI 并打开 B 的登录页
+
+- 修改简介：经用户批准，通过本机 WLAN 直连下载 Google Antigravity CLI 1.5.20 到独立目录，仅为本次 `apiagy account login B` 设置进程 PATH。
+- 修改原因：本机原有 CLI 1.2.16 缺少 B 登录所需的 `acp` 子命令。
+- 验证情况：下载的 246,657,264 字节与 Google 发布清单 SHA-512 一致，Google LLC Authenticode 签名有效，二进制报告 1.5.20。启动器收到官方 OAuth 地址并在默认浏览器打开，交由用户完成授权；原 CLI 和用户 PATH 保留。
+
+### 2026-11-29：拉取远端并验收本机 apiagy 注册条件
+
+- 修改简介：将本机 `main` 从 `f492dee` 快进至 `aa12217`，恢复原有未提交改动并合并双方协作记录。同步前快照保留于 stash `02475b0fd122821b1cfc9145c29c60196377fb68`。
+- 修改原因：确认远端发布的 `apiagy` 能否通过本机 PATH 调用，以及本机是否具备账号登记条件。
+- 验证情况：仓库已在用户 PATH，PowerShell 和 CMD 从仓库外可运行 `apiagy`，Git Bash 可运行 `apiagy.bat`。临时目录用合成登录完成 EFS 导入和 DPAPI 读回，本机凭据管理器中的现有 Antigravity 登录格式可用，AnyRouter 的预检可读取两把已存密钥。官方 Desktop 2.36.0 被启动器找到，当前 `agy.exe` 1.2.16 拒绝新登录所需的 `acp` 子命令。全量 687 passed、38 skipped，Python 3.10 语法和 diff 检查通过。
+- 保存边界：未登记真实账号或 AnyRouter 配置，未启动 OAuth 或 Desktop，未更新官方 CLI 或修改 PATH。
 
 ### 2026-11-29：合入远端同步功能并发布本机 apiagy
 
@@ -77,6 +163,19 @@
 - 修改原因：用户要求像 apicodex 一样复用当前官方安装。官方 Desktop 已更新到 2.36.0，旧启动器还要求 2.35.2，导致所有 `apiagy --desktop` 入口无法启动。
 - 验证情况：全量 651 passed、38 skipped、319 subtests；安装版专项 80 passed，Python 3.10 语法和部署哈希通过。安装入口解析到官方 CLI 1.5.14 与 Desktop 2.36.0。临时环境使用真实 2.36.0 App 无窗口启动，AnyRouter 原生网关认证与七个模型 ID 检查通过；使用合成密钥，无上游请求。Google A/B 实际登录、Default 换号及可见窗口交互未重验。
 - 保存边界：已更新 `C:/tools` 三个 apiagy 模块，原版备份 `C:/tools/backups/apiagy-use-installed-version-20261129-145829/`。原 19 个相关进程 PID 和启动时间核对一致，未操作正在使用的窗口或切换账号；无提交或推送。
+
+### 2026-11-28：统一 `claude update` 与 `apiclaude` 的更新入口
+
+- 修改简介：Windows 的 PowerShell、CMD、Git Bash 都可从用户 PATH 调用统一入口。`claude update`、`apiclaude update` 和 `apiclaude --up` 共用更新及校验逻辑，其余 `claude` 参数转交给实际 CLI。
+- 修改原因：用户需要原生命令与 `apiclaude` 更新命令互换，并共用失败处理。
+- 验证情况：本机以 npm 缓存分别完成三条真实更新命令，均验证为 `2.1.332`。原生入口缺缓存时返回失败并保留原执行文件。三个 shell 的校验入口通过，全量测试 573 passed、38 skipped。
+
+### 2026-11-28：修复 Windows 上 Claude Code 的 npm 更新与启动校验
+
+- 修改简介：统一 `apiclaude --up` 与 `apiclaude update`。npm 版先安装并校验候选，切换后再验，切换失败时恢复原版本。原生版沿用官方更新命令并校验启动。增加 `update --check` 和 npm 占位文件的识别。
+- 修改原因：npm 全局更新可能在原生二进制安装失败后返回成功，留下不能执行的占位文件。
+- 验证情况：本机已安装 Anthropic 签名的 `2.1.332`，正式入口通过一次隔离节点的本地 Messages 往返。实测 npm 离线更新成功及缺缓存时保留原执行文件。完整测试 568 passed、38 skipped。28 份节点配置及会话文件哈希一致。
+- 保存边界：首次运行旧测试时因模拟范围不足触发一次真实 npm 升级，已补齐测试隔离。API 节点凭据与真实上游未参与验证。
 
 ### 2026-11-27：补齐 Google 账号 Desktop，并纠正 Default 的官方环境语义
 
@@ -147,6 +246,81 @@
 - 验证情况：`python -m pytest tests/ -q` 为 559 passed、38 skipped。Codex 和 Claude 同步入口、Claude 密钥管理帮助及 Python 3.10 语法通过检查。
 - 安全说明：同步包使用 AES-GCM 加密，凭据导入各平台 SecureStore。
 
+### 2026-11-20：将 Xingchi 上游同步至工位与 Mac
+
+- 修改简介：以本机 `apicodex` 的 `xingchi` 为源，经已校验主机身份的 SSH 在工位和 Mac 新增同名 API Profile，同步 `astra专用`、`default` 两把 Key、当前选择及 16 项模型目录。
+- 修改原因：用户要求三端共用已配置的 Xingchi 上游。
+- 验证情况：两个接收端均从各自的 SecureStore 读回两把 Key，并在内存中与源数据逐项比对。核对上游、默认模型 `gpt-6-astra`、推理强度 `high`、模型目录及其他登记项。三端常规 `apicodex keys list xingchi` 都显示 `astra专用` 为当前选择。
+- 保存边界：Key 经加密 SSH 标准输入传输，落地为 Windows DPAPI 或 macOS 钥匙串条目。Mac 的临时用户会话任务已卸载。未发送上游模型请求。
+
+### 2026-11-20：授权 Mac 使用公钥登录本机 Windows
+
+- 修改简介：将用户提供的 Mac Ed25519 公钥追加到 `神风默` 的 `.ssh/authorized_keys_tailnet`。
+- 修改原因：Mac 已抵达本机 SSH 服务，但该账户的授权文件为空，公钥认证被拒绝。
+- 验证情况：写入前计算指纹并与用户给出的指纹比对；写入后由 `ssh-keygen` 读回确认，原文件内容和访问控制均经比对保留。等待 Mac 重试以验证实际登录。
+
+### 2026-11-20：移除桌面 SSH 授权快捷方式
+
+- 修改简介：将「启用本机 Tailscale SSH」桌面快捷方式移入回收站。
+- 修改原因：入站已配置完成，用户不再需要桌面授权入口。
+- 验证情况：桌面已无该快捷方式，`sshd` 仍在运行且设为自动启动。
+
+### 2026-11-20：完成本机 SSH 入站并验证工位可达
+
+- 修改简介：管理员授权后将三把 SSH 主机私钥的访问限定为 SYSTEM 与 Administrators，启动本机 `sshd` 并设为自动启动。增加桌面快捷方式「启用本机 Tailscale SSH」，由用户主动打开授权窗口。
+- 修改原因：解决主机密钥权限导致的 1067 启动失败，避免授权窗口在用户暂离时关闭后必须等待重发。
+- 验证情况：`sshd` 运行，仅监听本机 Tailscale 地址的 TCP 22。读回有效防火墙规则仅允许工位和 Mac 的 Tailscale 地址，系统通用规则已禁用。工位连入端口后收到的 ED25519 主机公钥与本机匹配。
+- 保存边界：本机授权文件尚未登记两端的用户公钥。实际账号登录和 Mac 到本机的连通性仍待验证。
+
+### 2026-11-20：安装本机 OpenSSH Server 并准备修复启动权限
+
+- 修改简介：本机管理员授权通过后，经 Windows Update 安装 OpenSSH Server；写入仅绑定本机 Tailscale 地址、仅允许工位和 Mac 使用公钥登录的服务配置，并禁用 Windows 安装时建立的通用入站规则。
+- 修改原因：用户要求完成本机 SSH 入站，范围仅限工位与 Mac。
+- 验证情况：服务首次启动返回 1067，`sshd -t` 通过，目标 Tailscale 地址可以绑定。读回发现三把新建服务器主机私钥均由普通账户拥有且对该账户可写，已在本机脚本加入 ACL 收紧与读回验证。
+- 保存边界：修复阶段的 UAC 返回操作取消，未执行权限修复。最终确认 `sshd` 已安装但仍停止、22 端口未监听、Windows 默认入站规则已禁用。部署日志位于本机 LocalAppData 的 `ApiAgentSync/ssh`。
+- 授权复查：按用户要求再次弹出 UAC。窗口关闭时 Windows 仍返回操作取消；复查确认修复脚本未启动，`sshd` 仍停止，22 端口未监听，通用规则已禁用。
+
+### 2026-11-20：请求管理员授权启用本机 SSH 入站
+
+- 修改简介：把本机入站脚本调整为可从 Windows Update 安装官方 OpenSSH Server 可选组件，并以 Windows UAC 发起管理员授权。入站配置仍限定为工位和 Mac 的 Tailscale 地址。
+- 修改原因：用户要求在 Windows 系统窗口输入管理员凭据，完成本机入站配置。
+- 验证情况：脚本预检通过，系统授权窗口出现后返回操作取消。复查确认管理员脚本未启动，本机仍没有 `sshd` 服务、配置和 22 端口监听。
+
+### 2026-11-20：准备本机三端 SSH 的客户端和入站配置
+
+- 修改简介：新增本机 `macbook-air` 客户端别名和独立 Ed25519 密钥，首次连接要求核验 Mac 主机指纹；准备仅接受工位与 Mac 的 Tailscale 入站脚本和本机公钥授权文件。
+- 修改原因：用户要求先把本机设置妥当，再完成本机、工位和 Mac 三端互联。
+- 验证情况：原有五个客户端别名解析一致，工位公钥登录复验通过；Mac 别名与密钥对校验通过，两个本机凭据相关文件的 ACL 仅许可本机用户与 SYSTEM。入站脚本语法、目标地址及管理员权限守卫已验证；当前标准账户没有启动服务或应用防火墙规则的权限。
+- 保存边界：原客户端配置备份为 `~/.ssh/config.before-macbook-air-20261120-101657`；入站脚本暂存在本机 LocalAppData 的 `ApiAgentSync/ssh`。工位和 Mac 的入站公钥、Mac 端登录资料及本机管理员执行仍待补齐。
+
+### 2026-11-20：配置本机通过 SSH 连接工位
+
+- 修改简介：在本机 SSH 客户端添加 `beyonder` 别名，沿用工位专用公钥认证和既有主机指纹，经 Tailscale 登录工位的 `sfm` 用户。
+- 修改原因：用户希望本机与工位建立 SSH 连接，供后续设备间操作使用。
+- 验证情况：`ssh beyonder whoami` 返回 `beyonder\sfm`，原有四个别名的解析设置与备份一致。工位默认 SFTP 子系统在认证后关闭，显式调用工位安装的 SFTP 程序后可读取远端工作目录。工位连回本机的 22 端口超时，本机当前没有运行 SSH 服务。
+- 保存边界：本机原 SSH 配置备份为 `~/.ssh/config.before-beyonder-20261120-101401`。未改工位或 Mac 的服务，也未传输上游配置或 Key。
+
+### 2026-11-20：标记本机 Xingchi 的两把 Key
+
+- 修改简介：将本机 `apicodex` 的 `xingchi` 第一把 Key 命名为 `astra专用`，第二把命名为 `default`。
+- 修改原因：用户希望在启动菜单中按用途区分两把 Key。
+- 验证情况：安装版 `apicodex keys list xingchi` 显示新名称，第一把仍为当前选择。读回确认凭据引用及其余登记字段一致。
+
+### 2026-11-20：在同步命令中按编号选择上游和接收设备
+
+- 修改简介：直接运行 `apicodex sync`、`apiclaude sync` 或 `apiagent sync` 即可选择上游与 Taildrop 设备，支持多选和仅保存加密包。Codex 和 Claude 的同名上游可分别选择。
+- 修改原因：用户希望从编号菜单同步选中的上游，免输入上游名称和文件参数。
+- 验证情况：改前专项 5 passed，新增四项回归复现功能缺失，改后专项 9 passed、全量 559 passed / 38 skipped，Python 3.10 语法与 diff 检查通过。本机 npm 入口已备份并更新，三个入口均到达实际设备列表且取消时不读取 Key；模拟 Key 多选和离线保存通过。
+- 保存边界：工位已收到新版代码包。Mac 的 Taildrop 返回 502，复查时仍无响应，本机保留新版包。真实上游配置和 Key 仍在本机。
+- 复查：Mac 的 Tailscale 隧道和 Peer API 恢复响应后，同一新版代码包经 Taildrop 重发成功。此前断连的设备端原因未确认。
+
+### 2026-11-20：跨设备同步 ApiCodex 和 ApiClaude 上游
+
+- 修改简介：三个入口共用 `sync export/import`。支持按名称打包、多 Key、Taildrop 多目标发送、导入预览；默认保留同名条目，可显式更新同地址的 Key。接收端用自身 SecureStore 保存凭据。
+- 修改原因：用户希望本机、工位和 Mac 复用上游配置，避免逐台录入 Key。
+- 验证情况：改前专项 112 passed、9 skipped，改后全量 555 passed、38 skipped，Python 3.10 语法和 diff 检查通过。本机 npm 入口已备份升级，真实 DPAPI 隔离环境通过加密包往返、重复导入和两个启动器入口检查。工位和 Mac 均通过 Tailscale 直连，Taildrop 已接收工具包和模拟 Key 包。
+- 保存边界：本机可导出的 18 个上游共 20 把 Key。未向设备发送真实 Key，未调用上游。工位缺少可用的 SSH 登录凭据，Mac 的 SSH 端口未开放，两端安装、真实导入和启动验证待接收端有可用执行入口后完成。
+
 ### 2026-11-17：完成剩余 API 迁移并将 C 原件移入回收站
 
 - 修改简介：完成 muyuan、prism、zzzcoding 三个桥接 API 的本地迁移，保留桥接上游与 prism 视觉配置。按用户明确选择，为 root API 增加 `keepRootHome`，AnyRouter 的 11 个数据子目录及 Desktop/VS Code 迁至 E，数据库、配置、凭据和管理根留 C；当前 11 个 API 均按各自方案使用 E。只部署 codex_api_storage.py，备份在 `C:/tools/backups/root-api-data-only-20261117-1625/`。
@@ -189,6 +363,25 @@
 - 验证情况：完整 pytest 为 556 passed、38 skipped、305 subtests passed；预加载安装版实际模块后的专项为 94 passed、15 subtests passed；Python 3.10 语法及 diff 检查通过。验证导入、来回切换、取消/失败保护、并发配置合并及 CLI/VS Code/Desktop 启动前传值与路径；进程启动使用桩，未发送上游模型请求或重开实际 UI。
 - 本机配置与保存边界：已部署源码并给原生 AnyRouter 节点导入两把已存密钥，保留原 `account-1` 为当前选择，原有加密文件及 Codex 配置字节不变，Claude 除新增命名密钥登记外的节点设置和路径不变；两边分别记住选择。安装备份 `C:/tools/backups/claude-api-keys-20261115-175854/`，配置原文备份在本机 Claude backups 的 `claude-api-keys-20261115-175915/config.json`。保留安装版市场路径补丁；未操作运行窗口，本批未提交或推送。
 
+### 2026-11-15：将本机 Codex AnyRouter 第二把密钥复制到 Claude
+
+- 修改简介：按用户要求将本机 `apicodex` 的 AnyRouter `account-2` 复制到原生 `apiclaude` 的同名节点，登记为 `account-2`。
+- 修改原因：两个节点都使用 `anyrouter.top`，用户希望复用已保存的第二把密钥。
+- 验证情况：从 SecureStore 读回并在内存中核对两把 `account-2` 完全一致。实际 `apiclaude keys list anyrouter` 显示两项，`account-1` 仍为当前选择；核对了两个节点的其余登记信息。未向上游发出请求。
+
+### 2026-11-15：为原生 Claude 节点增加多 API Key 选择
+
+- 修改简介：新增 `apiclaude keys add/list/use`。既有密钥保留为 `account-1`，第二把密钥从隐藏提示录入；CLI、Windows Desktop 和 VS Code 的交互启动可选择密钥，非交互启动沿用上次选择。使用同一个节点及其会话目录。更新只替换当前选中的密钥，注销归档后清理已登记的密钥。
+- 修改原因：用户要求原生 `apiclaude` 的 AnyRouter 节点也能在两把密钥之间切换，同时保留现有会话。
+- 验证情况：相关基线 123 passed，原实现未通过 6 项新增回归。修复后多密钥专项 25 passed，全量 550 passed、38 skipped。Python 3.10 语法及 `git diff --check` 通过。从用户主目录确认实际 `apiclaude.bat` 入口可用，`keys list anyrouter` 显示 `account-1 (current)`。
+- 保存边界：Key 值由 SecureStore 保存，Desktop 子进程只接收凭据引用。启动与切换使用合成密钥验证，真实第二把密钥尚未录入，未验证 AnyRouter 上游请求及切换后的实际窗口。改动保存在本地工作区。
+
+### 2026-11-15：同步远端 main 的 Codex 多密钥与账号配置修复
+
+- 修改简介：将 `main` 从 `a2dabee` 快进至 `4254e3d`，恢复 6 个本地未提交文件并合并双方协作记录。同步前快照保留于 stash `7d822edf5af46f8e5998d7333d57c2142556a001`。
+- 修改原因：按用户要求拉取远端最新提交，保留本机已有的 Claude Code 模型选择改动和协作记录。
+- 验证情况：`main` 与 `origin/main` 一致，原有改动逐文件与快照核对一致，完整 pytest 为 539 passed、38 skipped，`git diff --check` 通过。
+
 ### 2026-11-15：同一 API 配置保存多把密钥并在启动时选择
 
 - 修改简介：新增 `codex_api_keys.py` 与 `apicodex keys add/list/use`；现有密钥保留为 `account-1`，新密钥经隐藏提示录入并在 SecureStore 写入、读回验证后登记名称及引用。多密钥配置的交互启动增加选择菜单，回车沿用上次选择；非交互启动使用已选密钥。沿用同一聊天目录和 Desktop 数据目录；更新密钥只替换当前所选项，注销配置清理全部已登记凭据，模型目录缓存随所选密钥失效。更新 README 和回归测试。
@@ -203,12 +396,24 @@
 - 验证情况：新回归先在旧判断中复现失败；合入远端 `a2dabee` 的 Claude 启动兼容修复后，完整 pytest 为 524 passed、38 skipped、305 subtests passed。此前预加载安装版三个实际模块后的专项为 47 passed、23 subtests passed；Python 3.10 语法及 diff 检查通过。目标账号真实同步退出码 0，再次预检无配置差异；菜单 0→3 使用真实同步到达 Desktop 启动调用，进程启动及窗口操作用桩替代，未验收重开后的 UI。
 - 保存边界：配置原文与安装模块均已备份并读回校验；安装备份位于 `C:/tools/backups/account-resource-sync-20261115-150843/`。未读写认证内容、发送模型请求或重启现有窗口；按用户要求发布本次源码、回归测试和本条记录，本机账号配置与备份不纳入 Git。
 
+### 2026-11-14：由 Claude Code 默认选择 API 节点模型
+
+- 修改简介：原生 API 节点只有显式设置 `cli_force_default_model: true` 才启用启动器的默认模型覆盖。更新了 README 和现有 CLI 回归用例，并同步本机 npm 启动副本。
+- 修改原因：`coarena.ai` 的本机登记后来缺少该开关，旧缺省值让新进程再次收到 `--model opus[1m]` 和 `ANTHROPIC_MODEL`。取消缺省覆盖后，Claude Code 可读取自己保存的模型。
+- 验证情况：旧实现下三项 CLI 回归复现覆盖，修复后完整 pytest 为 520 passed / 38 skipped。仓库和 npm 实际入口均启动 Claude Code 2.1.325，检查子进程参数和环境确认覆盖及继承的 Opus 变量均已清除，节点保存的模型仍为 `fable`。验证使用 `--version`，未发送模型请求。
+
 ### 2026-11-14：兼容 Claude Code 的 npm 与原生启动入口
 
 - 修改简介：启动时优先沿用 PATH；命令缺失或已知 npm shim 失效时，查找官方原生位置与 npm 安装目录，兼容原生程序、旧版 cli.js、自定义 npm prefix，更新命令复用同一逻辑。新增 12 项回归测试并更新 README。
 - 修改原因：现有安装可用时，启动器仍可能因 npm 命令文件缺失或 PATH 未包含原生目录而报告 command not found。保留自定义 wrapper 优先级及 Windows 参数安全检查；原生路径依据 [Claude Code 官方安装文档](https://code.claude.com/docs/en/troubleshoot-install#verify-your-path)。
 - 验证情况：新测试在旧实现上 8 failed / 4 passed；修复后专项 52 passed，完整 `python -m pytest tests/ -q` 为 520 passed / 38 skipped，安装副本专项 52 passed。仓库和 npm 两个启动入口在普通及视频 venv 环境的版本检查通过，真实二进制的缺失 shim 回退和原生路径回退通过；Python 3.10 语法与 `git diff --check` 通过。非 Windows 实机未验证。
 - 发布范围：仅包含启动兼容代码、测试、使用说明和本条记录；本机原有协作记录及备份保留在本地。启动查找不安装软件、不修改全局 PATH，也不切换 API 节点或模型。
+
+### 2026-11-14：取消本机 coarena.ai 的 Opus 1M 启动覆盖
+
+- 修改简介：在本机节点登记中将 `coarena.ai` 的 `cli_force_default_model` 设为 `false`，由 Claude Code 读取已保存的模型选择。
+- 修改原因：启动器注入的 `--model opus[1m]` 和 `ANTHROPIC_MODEL` 优先于模型设置，覆盖了该节点保存的 `fable`。已核对 [Claude Code 设置优先级](https://code.claude.com/docs/en/settings)。
+- 验证情况：配置写回后逐项核对，只有该节点的开关发生变化。通过普通 CLI 启动入口捕获参数和环境，确认模型覆盖已移除，节点设置原样保留。验证未发出模型请求。
 
 ### 2026-11-14：合并远端修复并发布本地积累改动
 
@@ -223,6 +428,14 @@
 - 修改原因：隔离节点不读 `~/.claude`，启动器此前只同步 MCP，全局规则和 skills 要逐节点手工复制，新建节点没有规则，旧副本也会与账户版本漂移。
 - 验证情况：新增 `tests/test_claude_shared_files.py`；完整 `python -m pytest tests/ -q` 为 507 passed、38 skipped、298 subtests passed；Python 3.10 语法解析与 `git diff --check` 通过。已同步到 `C:/tools`（部署前备份 `C:/tools/backups/claude-shared-files-20261113-195023/apiagent.py`）并在本机启用：5 个隔离节点的 `CLAUDE.md` 与账户文件哈希一致，各有 7 个可读的技能联接；改动账户文件后 `apiclaude shared sync` 更新了 5 份副本并留有备份，重复同步无变化。经真实启动路径触发的刷新和非 Windows 的符号链接分支未实测。未提交或推送。
 - 安全说明：只在显式 `--account` 启用后读取 `~/.claude/CLAUDE.md` 与 `~/.claude/skills`，不写入账号目录，不涉及凭据。节点里非本工具建立的文件、目录和链接一律保留并报冲突；删除只针对本工具建立且未被改动的副本与链接，从不删除链接指向的真实目录。文件与技能刷新失败时只告警、不阻止启动。
+
+### 2026-11-08：修复本机胡桃工具箱更新后快捷方式失效
+
+- 修改简介：将桌面原快捷方式改为 Windows AppsFolder 中的胡桃重制版应用入口，保留文件名；原文件及修复记录备份在本机 LocalAppData/ShortcutBackups/Hutao/20261108-173150。
+- 修改原因：原快捷方式直接指向 WindowsApps 下含 2.0.1.0 版本号的 EXE，更新更换目录后会失效；应用标识不依赖版本目录。
+- 验证情况：原文件备份及新文件写回均核对 SHA-256，Windows Shell 解析名称和 AppUserModel.ID 与已安装胡桃工具箱一致，新快捷方式无固定版本路径；尚未经历下一次真实更新。
+- 安全说明：未下载文件、改动应用包或配置、启动或关闭现有工具箱；本仓库仅按协作约定追加此记录，未修改源码或提交推送。
+
 
 ### 2026-11-08：修复 UTF-8 Windows 下 Desktop 审计入口添加 BOM
 

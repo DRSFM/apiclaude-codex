@@ -184,3 +184,29 @@ def test_api_only_menu_and_direct_alias(tmp_path, monkeypatch):
     manager.config.touch()
     monkeypatch.setattr("builtins.input", lambda _: "1")
     assert apiagy.main([]) == 37
+
+
+def test_archive_visibility_in_cli_and_desktop_preserves_named_launch(api_profile, monkeypatch, capsys):
+    import apiagy_account_desktop
+    import apiagy_desktop
+
+    manager, _, _ = api_profile
+    manager.import_codex()
+    original = manager.config.read_bytes()
+    monkeypatch.setattr(manager.store, "get", lambda _: pytest.fail("archive read a key"))
+    assert manager.command(["archive", "anyrouter", "--dry-run"]) == 0
+    assert manager.visible()
+    assert manager.command(["archive", "anyrouter"]) == 0
+    assert not manager.visible()
+    capsys.readouterr()
+    assert manager.command(["list"]) == 0
+    assert "AnyRouter" not in capsys.readouterr().out
+    assert manager.command(["list", "--archived"]) == 0
+    assert "AnyRouter [archived]" in capsys.readouterr().out
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert apiagy_account_desktop.account_command(manager.root, []) == 0
+    assert "AnyRouter" not in capsys.readouterr().out
+    monkeypatch.setattr(apiagy_desktop, "api_command", lambda *args: 37)
+    assert apiagy_account_desktop.account_command(manager.root, ["anyrouter"]) == 37
+    assert manager.command(["restore", "anyrouter"]) == 0
+    assert manager.visible() and manager.config.read_bytes() == original

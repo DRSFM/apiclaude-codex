@@ -248,6 +248,44 @@ backend. Minimal real requests succeeded at all four Neon levels. Carbon still
 returned an empty upstream response in the latest check, so successful Carbon
 generation has not been verified. Optional app features have not been individually tested.
 
+## Hide and restore API profiles
+
+Use `archive` to hide seldom-used API profiles from the launch menus on this
+device. The original registrations, keys, directories and history stay in
+place. New profiles appear automatically. Google and ChatGPT account menus
+are independent of API archiving.
+
+```bash
+apicodex archive relay backup --dry-run
+apicodex archive relay backup
+apiclaude archive codex-relay
+apiagent list --archived
+apicodex list --all --json
+apiclaude list --archived
+apicodex --api-profile relay
+apicodex restore relay
+apiclaude restore codex-relay
+```
+
+Both `list` and `--api-list` default to visible entries. Use `--archived`
+for hidden entries or `--all` for both. Archived entries include `archivedAt`
+in JSON. Menu numbers are recalculated, so use names in scripts. An explicit
+`--api-profile NAME` launch leaves the entry archived. A Claude bridge can
+still use its Codex profile, and either entry can be archived independently.
+Restore a profile before replacing it through setup or unregistering it.
+
+Archived entries are skipped by the sync menu, untargeted sync exports,
+automatic model refresh and `apicodex models refresh --all`. Explicit named
+exports and model refreshes remain available. Local visibility is stored in
+`~/.codex-api/profiles.archive.json` and `~/.apiclaude_config.archive.json`.
+The visibility files contain only a version, profile IDs or node names and
+timestamps. They are excluded from upstream sync bundles.
+
+For Antigravity on Windows, use `apiagy api archive anyrouter`,
+`apiagy api list --archived` and `apiagy api restore anyrouter`. CLI and
+Desktop share the local visibility setting. Explicit `apiagy anyrouter`
+and `apiagy --desktop anyrouter` launches still work.
+
 ## Sync API upstreams between devices
 
 On Windows and macOS, `apiagent sync`, `apicodex sync`, and `apiclaude sync`
@@ -841,14 +879,13 @@ The next `apicodex --desktop` launch enables independent profile tray icons.
 
 Claude Code may be installed through npm or the native installer. `apiclaude`
 uses the existing `claude` command on PATH first. If it is missing, or a known
-npm wrapper points to a removed target, it checks the [official native location](https://code.claude.com/docs/en/troubleshoot-install#verify-your-path)
+npm wrapper points to a removed target or a placeholder, it checks the [official native location](https://code.claude.com/docs/en/troubleshoot-install#verify-your-path)
 (`~/.local/bin/claude.exe` on Windows, `~/.local/bin/claude` elsewhere), then
 npm prefixes from `NPM_CONFIG_PREFIX`, PATH, and Windows `%APPDATA%\npm`.
 Both npm native binaries and older `cli.js` installations with Node.js are
 supported. Recognized Windows npm targets run directly so prompt arguments stay
-literal. This lookup also applies to `apiclaude --up`; it does not install
-software, change PATH, or change the selected API node/model. Custom PATH
-wrappers keep their existing behavior.
+literal. The same lookup selects the installation for `apiclaude update`.
+Custom PATH wrappers keep their existing behavior.
 
 ## Codex Usage
 
@@ -1130,6 +1167,44 @@ the next CLI start. A credential-store error stops Desktop startup and retains
 the saved key. Named ChatGPT accounts reuse their own official authentication
 without API-key login. Claude Desktop's Mac adaptation is separate from this
 Codex support.
+
+### Initial Desktop settings and global instructions
+
+Enable this separately on each device. Review the official Desktop's local
+permission mode first. If it uses Full Access, newly added API profiles will
+start with that selection as well.
+
+```powershell
+apicodex defaults enable --account
+apicodex defaults status
+apicodex defaults apply NAME --dry-run
+apicodex defaults apply NAME
+apicodex defaults sync-agents --dry-run
+apicodex defaults sync-agents
+```
+
+New API profiles receive a one-time copy of the official Desktop's font sizes,
+appearance, conversation detail, context indicator and reasoning controls.
+The official default effort is used when the selected model supports it.
+Explicit and imported efforts take precedence. API endpoints, models, keys,
+histories, projects and cached permission confirmations remain separate.
+Only the local Desktop permission selector is initialized. CLI sandbox and
+approval settings stay unchanged. This option uses Python 3.11+ or `tomli`
+on Python 3.10.
+
+`apply NAME` updates one existing API profile. It can extend a legacy generated
+effort list from the installed CLI's matching model. Custom model catalogs keep
+their own levels. Close the target Desktop before applying when possible so
+that its in-memory settings cannot overwrite local changes. Reopen it to load
+the settings. Existing conversations can retain their own choices.
+
+`sync-agents` copies the official global `~/.codex/AGENTS.md` to all registered
+homes, including archived API profiles and named ChatGPT accounts. New API
+profiles and subsequent CLI, VS Code and Desktop launches refresh their own
+copy. Changed instructions and previous settings are backed up under
+`~/.codex-api/configuration-backups/`. Project instructions remain local.
+`apicodex defaults disable` stops future seeding and API rule refreshes.
+Existing copies and the separate named-account resource sync remain in place.
 
 ### Shared Skills And MCP Servers
 
@@ -1929,6 +2004,7 @@ apiclaude --api-list
 apiclaude --api-list --json
 apiclaude --api-remove
 apiclaude --up
+apiclaude update --check
 apiclaude --api-help
 apiclaude current
 ```
@@ -1950,8 +2026,22 @@ child-process environment. Isolated nodes also receive their
 process for that node is already running when its token changes, close all
 windows for the node and reopen it so the new child environment takes effect.
 
-`apiclaude --up` delegates to the official `claude update` command without
-loading a node token or config directory.
+`apiclaude --up` and `apiclaude update` have the same behavior. For a global npm
+installation, they stage `@anthropic-ai/claude-code@latest` with its platform
+dependency, check that `claude --version` matches the npm package, and then
+activate and verify the installation. If activation fails, the launcher restores
+the previous installation. Claude Code sessions started by `apiclaude` from an
+npm installation have background auto-updates disabled. For a native
+installation, `apiclaude update` runs the official `claude update` and checks the
+result with `claude --version`. Use `apiclaude update --check` after a manual
+update to verify the current installation without installing anything. These
+commands do not load API node credentials or configuration.
+
+On Windows, run `.\install-claude-command.ps1` after installing the current
+`apiagent.py` in `%APPDATA%\npm` to give `claude update` the same verified update
+behavior as the `apiclaude` commands. Reopen your terminal after setup. The
+installer provides entry points for PowerShell, CMD, and Git Bash. Other
+`claude` arguments continue to go directly to the resolved Claude CLI.
 
 Run Claude Code with the current node without selecting again:
 

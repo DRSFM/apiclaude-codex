@@ -10,6 +10,7 @@ import sys
 import uuid
 
 import apiagent as api
+import profile_archive
 from apiagy import (APP_DIR, STORAGE_OPTIONS, TOKEN_FILE, AgyError, local_path,
                     prepare_profile, process_running, profile_environment)
 from codex_accounts import operation_lock, registry_profiles
@@ -33,6 +34,9 @@ class ApiProfiles:
 
     def lock(self):
         return operation_lock(self.root / "locks" / "api-anyrouter.lock")
+
+    def visible(self) -> bool:
+        return self.config.exists() and PROVIDER not in profile_archive.read(self.config)
 
     def read(self) -> dict | None:
         local_path(self.config)
@@ -188,7 +192,13 @@ class ApiProfiles:
     def command(self, args: list[str]) -> int:
         parser = argparse.ArgumentParser(prog="apiagy api")
         commands = parser.add_subparsers(dest="command", required=True)
-        commands.add_parser("list")
+        listing = commands.add_parser("list").add_mutually_exclusive_group()
+        listing.add_argument("--archived", action="store_true")
+        listing.add_argument("--all", action="store_true")
+        for action in ("archive", "restore"):
+            sub = commands.add_parser(action)
+            sub.add_argument("provider", choices=[PROVIDER])
+            sub.add_argument("--dry-run", action="store_true")
         imp = commands.add_parser("import-codex")
         imp.add_argument("provider", choices=[PROVIDER])
         imp.add_argument("--dry-run", action="store_true")
@@ -198,6 +208,10 @@ class ApiProfiles:
         options = parser.parse_args(args)
         if options.command == "import-codex":
             self.import_codex(dry_run=options.dry_run)
+        elif options.command in ("archive", "restore"):
+            if self.read() is None:
+                raise AgyError("No AnyRouter API profile configured.")
+            return profile_archive.change(api, self.config, {PROVIDER: PROVIDER}, options.command, options.dry_run)
         else:
             with self.lock():
                 data = self.read()
@@ -208,7 +222,12 @@ class ApiProfiles:
                     self.secret(entry["credentialId"])
                     self.remember(data, entry)
                 else:
-                    print(f"AnyRouter | {BASE_URL} | {MODEL} | {self.home}")
+                    archived = not self.visible()
+                    if not options.all and options.archived != archived:
+                        print("No matching API profiles.")
+                        return 0
+                    marker = " [archived]" if archived else ""
+                    print(f"AnyRouter{marker} | {BASE_URL} | {MODEL} | {self.home}")
                     for entry in saved_keys(data):
                         print(entry["name"] + (" (current)" if entry["credentialId"] == data["credentialId"] else ""))
         return 0

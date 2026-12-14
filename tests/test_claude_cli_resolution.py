@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -107,6 +108,7 @@ class ClaudeCliResolutionTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(run.call_args.args[0], [str(node), str(target), *arguments])
         self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_AUTH_TOKEN"], "synthetic-secret")
+        self.assertEqual(run.call_args.kwargs["env"]["DISABLE_AUTOUPDATER"], "1")
         self.assertNotIn("synthetic-secret", run.call_args.args[0])
 
     @unittest.skipUnless(os.name == "nt", "Windows npm launcher")
@@ -137,3 +139,182 @@ class ClaudeCliResolutionTests(unittest.TestCase):
         code, run, _ = self.launch(args=["update"])
         self.assertEqual(code, 0)
         self.assertEqual(run.call_args.args[0], [str(target), "update"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows npm launcher")
+    def test_npm_placeholder_defers_to_a_native_install(self) -> None:
+        prefix = self.root / "roaming/npm"
+        shim = self.file(prefix / "claude.cmd", r'"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe" %*')
+        self.file(prefix / "node_modules/@anthropic-ai/claude-code/bin/claude.exe", NPM_PLACEHOLDER)
+        target = self.file(self.root / ".local/bin/claude.exe")
+        code, run, _ = self.launch({"claude": str(shim)})
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0], [str(target), "--version"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows npm launcher")
+    def test_npm_placeholder_reports_update_instructions(self) -> None:
+        self.file(self.root / "roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe", NPM_PLACEHOLDER)
+        code, run, error = self.launch()
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+        self.assertIn("apiclaude update", error)
+
+    @unittest.skipUnless(os.name == "nt", "Windows Claude update entry point")
+    def test_real_claude_lookup_skips_the_managed_command_directory(self) -> None:
+        local_data = self.root / "LocalAppData"
+        shim = local_data / "ApiAgent/claude-bin"
+        actual = self.file(self.root / "underlying/claude.exe")
+        search_path = os.pathsep.join([f'"{shim}"', str(actual.parent)])
+        with patch.object(api.shutil, "which", return_value=str(actual)) as which:
+            command = api.find_claude_cli_command({"PATH": search_path, "LOCALAPPDATA": str(local_data)})
+        self.assertEqual(command, [str(actual)])
+        which.assert_called_once_with("claude", path=str(actual.parent))
+
+    @unittest.skipUnless(os.name == "nt", "Windows current directory precedence")
+    def test_managed_command_is_skipped_when_found_in_the_current_directory(self) -> None:
+        local_data = self.root / "LocalAppData"
+        shim = self.file(local_data / "ApiAgent/claude-bin/claude.cmd")
+        actual = self.file(self.root / "underlying/claude.exe")
+        with patch.object(api.shutil, "which", side_effect=[str(shim), str(actual)]):
+            command = api.find_claude_cli_command({"PATH": str(actual.parent), "LOCALAPPDATA": str(local_data)})
+        self.assertEqual(command, [str(actual)])
+
+
+NPM_PLACEHOLDER = 'echo "Error: claude native binary not installed." >&2\nexit 1\n'
+
+
+class ClaudeUpdateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.prefix = self.root / "npm prefix"
+        self.bin_dir = Path() if os.name == "nt" else Path("bin")
+        modules_dir = Path("node_modules") if os.name == "nt" else Path("lib/node_modules")
+        self.package_dir = modules_dir / "@anthropic-ai/claude-code"
+        self.binary_name = "bin/claude.exe"
+        self.npm = str(self.root / ("npm.exe" if os.name == "nt" else "npm"))
+        self.launches = []
+        self.updates = []
+        self.old_version = "2.1.325"
+        self.new_version = "2.1.332"
+        self.candidate_binary = self.new_version
+        self.fail_after_publish = False
+        self.install(self.prefix, self.old_version, self.old_version)
+        for context in (
+            patch.object(api, "HOME", self.root),
+            patch.dict(os.environ, {"ANTHROPIC_AUTH_TOKEN": "synthetic-secret"}, clear=True),
+            patch.object(api.shutil, "which", side_effect=self.which),
+            patch.object(api.subprocess, "run", side_effect=self.process),
+        ):
+            context.start()
+            self.addCleanup(context.stop)
+
+    def install(self, prefix: Path, version: str, binary: str) -> None:
+        package = prefix / self.package_dir
+        executable = package / self.binary_name
+        executable.parent.mkdir(parents=True)
+        executable.write_text(binary, encoding="utf-8")
+        executable.chmod(0o755)
+        (package / "package.json").write_text(json.dumps({
+            "name": "@anthropic-ai/claude-code", "version": version, "bin": {"claude": self.binary_name},
+        }), encoding="utf-8")
+        shims = prefix / self.bin_dir
+        shims.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            for name in ("claude", "claude.cmd", "claude.ps1"):
+                (shims / name).write_text(r'"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe" %*', encoding="utf-8")
+        else:
+            (shims / "claude").symlink_to(os.path.relpath(executable, shims))
+
+    def which(self, name, path=None):
+        if name == "npm":
+            return self.npm
+        if name == "claude":
+            return str(self.prefix / self.bin_dir / ("claude.cmd" if os.name == "nt" else "claude"))
+        return None
+
+    def process(self, cmd, **kwargs):
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", kwargs["env"])
+        if cmd[0] == self.npm:
+            if cmd[1:] == ["--version"]:
+                return Mock(returncode=0, stdout="12.1.0\n")
+            self.updates.append(cmd)
+            stage = Path(cmd[cmd.index("--prefix") + 1])
+            self.assertNotEqual(stage, self.prefix)
+            self.install(stage, self.new_version, self.candidate_binary)
+            return Mock(returncode=0)
+        self.launches.append(cmd)
+        if cmd[-1] != "--version":
+            return Mock(returncode=0)
+        executable = Path(cmd[0])
+        version = executable.read_text(encoding="utf-8")
+        if self.fail_after_publish and version == self.new_version and executable.is_relative_to(self.prefix / self.package_dir):
+            return Mock(returncode=1, stdout="")
+        return Mock(returncode=0, stdout=f"{version} (Claude Code)\n")
+
+    def test_npm_update_verifies_candidate_and_installed_version(self) -> None:
+        self.assertEqual(api.claude_main(["--up"]), 0)
+        self.assertIn("--include=optional", self.updates[0])
+        self.assertIn("--allow-scripts=@anthropic-ai/claude-code", self.updates[0])
+        self.assertEqual([command[-1] for command in self.launches], ["--version", "--version"])
+        self.assertEqual((self.prefix / self.package_dir / self.binary_name).read_text(), self.new_version)
+        self.assertEqual(api.claude_main(["update", "--check"]), 0)
+
+    def test_npm_claimed_success_with_placeholder_preserves_previous_version(self) -> None:
+        self.candidate_binary = NPM_PLACEHOLDER
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(api.claude_main(["update"]), 1)
+        self.assertIn("version check", errors.getvalue())
+        self.assertEqual((self.prefix / self.package_dir / self.binary_name).read_text(), self.old_version)
+
+    def test_npm_binary_with_wrong_version_preserves_previous_version(self) -> None:
+        self.candidate_binary = self.old_version
+        self.assertEqual(api.claude_main(["update"]), 1)
+        self.assertEqual((self.prefix / self.package_dir / self.binary_name).read_text(), self.old_version)
+
+    def test_npm_update_rolls_back_when_the_published_version_fails(self) -> None:
+        self.fail_after_publish = True
+        self.assertEqual(api.claude_main(["update"]), 1)
+        self.assertEqual((self.prefix / self.package_dir / self.binary_name).read_text(), self.old_version)
+        self.assertEqual(api.claude_main(["update", "--check"]), 0)
+
+    def test_npm_update_can_repair_a_missing_executable(self) -> None:
+        target = self.prefix / self.package_dir / self.binary_name
+        target.unlink()
+        with patch.dict(os.environ, {"NPM_CONFIG_PREFIX": str(self.prefix)}):
+            self.assertEqual(api.claude_main(["update"]), 0)
+        self.assertEqual(target.read_text(), self.new_version)
+
+    def test_native_update_and_check_use_the_official_cli(self) -> None:
+        native = self.root / ("native.exe" if os.name == "nt" else "native")
+        native.write_text(self.old_version, encoding="utf-8")
+        with patch.object(api.shutil, "which", return_value=str(native)):
+            self.assertEqual(api.claude_main(["update"]), 0)
+        self.assertEqual(self.updates, [])
+        self.assertEqual(self.launches, [[str(native), "update"], [str(native), "--version"]])
+
+    def test_native_update_success_still_requires_a_working_executable(self) -> None:
+        native = self.root / ("native.exe" if os.name == "nt" else "native")
+        native.write_text("broken version", encoding="utf-8")
+        with patch.object(api.shutil, "which", return_value=str(native)):
+            self.assertEqual(api.claude_main(["update"]), 1)
+        self.assertEqual(self.launches, [[str(native), "update"], [str(native), "--version"]])
+
+
+class ClaudeCommandEntryTests(unittest.TestCase):
+    def test_all_update_aliases_call_the_same_updater(self) -> None:
+        for args in (["claude-cli", "update"], ["claude", "update"], ["claude", "--up"]):
+            with self.subTest(args=args), patch.object(api, "upgrade_claude", return_value=17) as update:
+                self.assertEqual(api.apiagent_main(args), 17)
+                update.assert_called_once_with(check_only=False)
+
+    def test_native_version_check_uses_the_same_check(self) -> None:
+        with patch.object(api, "upgrade_claude", return_value=0) as update:
+            self.assertEqual(api.apiagent_main(["claude-cli", "update", "--check"]), 0)
+        update.assert_called_once_with(check_only=True)
+
+    def test_non_update_commands_keep_literal_arguments_and_exit_status(self) -> None:
+        args = ["-p", 'update & | %PATH% !value! "quotes"']
+        with patch.object(api, "run_command", return_value=42) as run:
+            self.assertEqual(api.apiagent_main(["claude-cli", *args]), 42)
+        run.assert_called_once_with("claude", args, guard_claude_settings=False)

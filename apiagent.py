@@ -34,6 +34,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+import profile_archive
 from codex_history_images import (
     RepairReport,
     default_state_root,
@@ -67,6 +68,7 @@ from claude_shared_files import (
     plan_shared_instructions as plan_claude_shared_instructions,
     plan_shared_skills as plan_claude_shared_skills,
 )
+import codex_defaults
 from codex_shared_config import (
     merge_shared_mcp_servers as merge_codex_shared_mcp,
     preserve_mcp_server_sections,
@@ -235,7 +237,8 @@ CLAUDE_PROFILE_ENV = (
 )
 CLAUDE_UPDATE_ENV_REMOVE = tuple(
     key for key in CLAUDE_PROFILE_ENV if key.lower() not in {"http_proxy", "https_proxy"}
-)
+) + ("CLAUDE_CODE_OAUTH_TOKEN",)
+CLAUDE_NPM_PACKAGE = "@anthropic-ai/claude-code"
 
 
 def now_iso() -> str:
@@ -343,21 +346,52 @@ def _claude_npm_command(executable: str, environment: dict[str, str]) -> list[st
     return None
 
 
+def _claude_npm_placeholder(path: str) -> bool:
+    with suppress(OSError):
+        with Path(path).open("rb") as stream:
+            return stream.read(64).startswith(b'echo "Error: claude native binary not installed."')
+    return False
+
+
+def _claude_npm_install(command: list[str]) -> tuple[Path, Path] | None:
+    executable = Path(command[-1]).resolve()
+    package = executable.parent.parent if executable.parent.name == "bin" else executable.parent
+    if (package.parent.name, package.name) != ("@anthropic-ai", "claude-code"):
+        return None
+    modules = package.parent.parent
+    if modules.name != "node_modules" or (os.name != "nt" and modules.parent.name != "lib"):
+        return None
+    prefix = modules.parent if os.name == "nt" else modules.parent.parent
+    return prefix, package.relative_to(prefix)
+
+
 def find_claude_cli_command(environment: dict[str, str]) -> list[str] | None:
     """Keep PATH precedence, then recover native/npm installs with missing shims."""
-    executable = shutil.which("claude", path=environment.get("PATH"))
+    search_path = environment.get("PATH")
+    local_data = environment.get("LOCALAPPDATA")
+    managed = Path(local_data) / "ApiAgent" / "claude-bin" if os.name == "nt" and local_data else None
+    if managed and search_path is not None:
+        search_path = os.pathsep.join(part for part in search_path.split(os.pathsep) if Path(part.strip('"')) != managed)
+    executable = shutil.which("claude", path=search_path)
+    if executable and managed and Path(executable).absolute().parent == managed:
+        # Windows can search the current directory before the supplied PATH.
+        executable = next((
+            candidate for part in (search_path or "").split(os.pathsep) if part
+            if (candidate := shutil.which(str(Path(part.strip('"')).absolute() / "claude")))
+        ), None)
     prefixes: list[Path] = []
+    broken_npm: list[str] | None = None
     if executable:
-        if os.name != "nt" or Path(executable).suffix.lower() not in {".cmd", ".bat"}:
-            return [executable]
-        command = _claude_npm_command(executable, environment)
+        command: list[str] | None = [executable]
+        if os.name == "nt" and Path(executable).suffix.lower() in {".cmd", ".bat"}:
+            command = _claude_npm_command(executable, environment)
+            if not command and "node_modules\\@anthropic-ai\\claude-code\\" not in _claude_npm_shim_text(executable):
+                return [executable]
+            prefixes.append(Path(executable).parent)
         if command:
-            return command
-        # Only bypass a recognizable, stale npm shim. Custom PATH wrappers
-        # retain their behavior and the batch argument checks in run_command.
-        if "node_modules\\@anthropic-ai\\claude-code\\" not in _claude_npm_shim_text(executable):
-            return [executable]
-        prefixes.append(Path(executable).parent)
+            if not _claude_npm_placeholder(command[-1]):
+                return command
+            broken_npm = command
 
     native = HOME / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
     if native.is_file() and (os.name == "nt" or os.access(native, os.X_OK)):
@@ -368,7 +402,7 @@ def find_claude_cli_command(environment: dict[str, str]) -> list[str] | None:
             prefixes.append(Path(environment[key]).expanduser())
     prefixes.extend(
         Path(entry.strip('"')).expanduser()
-        for entry in environment.get("PATH", "").split(os.pathsep)
+        for entry in (search_path or "").split(os.pathsep)
         if entry.strip('"')
     )
     if os.name == "nt":
@@ -382,16 +416,39 @@ def find_claude_cli_command(environment: dict[str, str]) -> list[str] | None:
             if prefix.name == "bin":
                 packages.append(prefix.parent / "lib" / "node_modules" / "@anthropic-ai" / "claude-code")
         for package in packages:
-            binary = package / "bin" / ("claude.exe" if os.name == "nt" else "claude")
-            if binary.is_file() and (os.name == "nt" or os.access(binary, os.X_OK)):
-                return [str(binary)]
+            binaries = ("claude.exe",) if os.name == "nt" else ("claude", "claude.exe")
+            for name in binaries:
+                binary = package / "bin" / name
+                if binary.is_file() and (os.name == "nt" or os.access(binary, os.X_OK)):
+                    if not _claude_npm_placeholder(str(binary)):
+                        return [str(binary)]
+                    broken_npm = broken_npm or [str(binary)]
             script = package / "cli.js"
             if script.is_file():
                 local_node = prefix / ("node.exe" if os.name == "nt" else "node")
                 runtime = str(local_node) if local_node.is_file() else shutil.which("node", path=environment.get("PATH"))
                 if runtime and (os.name != "nt" or Path(runtime).suffix.lower() == ".exe"):
                     return [runtime, str(script)]
-    return None
+            if broken_npm is None:
+                with suppress(OSError, ValueError):
+                    _, entry = _npm_claude_manifest(package)
+                    if entry != "cli.js":
+                        broken_npm = [str(package / entry)]
+    return broken_npm
+
+
+def _cli_command_line(prefix: list[str], args: list[str]) -> list[str] | str:
+    executable = prefix[0]
+    if os.name != "nt" or Path(executable).suffix.lower() not in {".bat", ".cmd"}:
+        return [*prefix, *args]
+    # list2cmdline does not account for cmd expansion or CALL's second parsing pass.
+    if any(re.search(r'[&|<>^%!"()\r\n]', value) for value in args) or re.search(r'[%!^"\r\n]', executable):
+        raise ValueError("shell-sensitive arguments require a native executable; refusing an unsafe batch launch.")
+    comspec = os.environ.get("ComSpec", "cmd.exe")
+    command_line = f'"{executable}"'
+    if args:
+        command_line += " " + subprocess.list2cmdline(args)
+    return f"{subprocess.list2cmdline([comspec])} /v:off /d /s /c call {command_line}"
 
 
 def run_command(
@@ -400,6 +457,8 @@ def run_command(
     env: dict[str, str] | None = None,
     input_text: str | None = None,
     env_remove: tuple[str, ...] | list[str] = (),
+    *,
+    guard_claude_settings: bool = True,
 ) -> int:
     proc_env = os.environ.copy()
     for key in env_remove:
@@ -415,7 +474,12 @@ def run_command(
     if not command_prefix:
         print(f"Error: command not found: {command}", file=sys.stderr)
         return 1
-    exe = command_prefix[0]
+    if command == "claude":
+        if _claude_npm_placeholder(command_prefix[-1]):
+            print("Error: Claude Code's npm executable is missing. Run apiclaude update to repair it.", file=sys.stderr)
+            return 1
+        if _claude_npm_install(command_prefix):
+            proc_env["DISABLE_AUTOUPDATER"] = "1"
 
     # At the OS home, Claude also treats ~/.claude/settings.json as project
     # settings, overriding an isolated CLAUDE_CONFIG_DIR's saved /model choice.
@@ -423,6 +487,7 @@ def run_command(
     config_dir = proc_env.get("CLAUDE_CONFIG_DIR")
     if (
         command == "claude"
+        and guard_claude_settings
         and config_dir
         and Path.cwd().resolve() == HOME.resolve()
         and Path(config_dir).expanduser().resolve() != (HOME / ".claude").resolve()
@@ -434,27 +499,11 @@ def run_command(
         ):
             args = ["--setting-sources", "user", *args]
 
-    if os.name == "nt":
-        if Path(exe).suffix.lower() in {".bat", ".cmd"}:
-            native = _claude_npm_command(exe, proc_env) if command == "claude" else None
-            if native:
-                cmd: list[str] | str = [*native, *args]
-            else:
-                # list2cmdline quotes for the C runtime, not cmd's expansion and
-                # CALL's second parsing pass. Unknown batch scripts cannot safely
-                # receive arbitrary prompts; fail before executing any of them.
-                if any(re.search(r'[&|<>^%!"()\r\n]', value) for value in args) or re.search(r'[%!^"\r\n]', exe):
-                    print("Error: shell-sensitive arguments require a native executable; refusing an unsafe batch launch.", file=sys.stderr)
-                    return 1
-                comspec = os.environ.get("ComSpec", "cmd.exe")
-                command_line = f'"{exe}"'
-                if args:
-                    command_line += " " + subprocess.list2cmdline(args)
-                cmd = f"{subprocess.list2cmdline([comspec])} /v:off /d /s /c call {command_line}"
-        else:
-            cmd = [*command_prefix, *args]
-    else:
-        cmd = [*command_prefix, *args]
+    try:
+        cmd = _cli_command_line(command_prefix, args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     try:
         completed = subprocess.run(
@@ -467,6 +516,11 @@ def run_command(
         return completed.returncode
     except KeyboardInterrupt:
         return 130
+    except OSError as exc:
+        if command != "claude":
+            raise
+        print(f"Error: Claude Code could not start: {exc}. Run apiclaude update --check to verify the installation.", file=sys.stderr)
+        return 1
 
 
 def custom_codex_cli_path() -> Path:
@@ -829,7 +883,10 @@ def configure_account_image_repair_task(*, install: bool) -> int:
     return result
 
 
-def load_codex_profiles() -> list[dict[str, Any]]:
+def load_codex_profiles(*, read_only: bool = False) -> list[dict[str, Any]]:
+    if read_only:
+        from codex_accounts import registry_profiles
+        return registry_profiles(sys.modules[__name__])
     initialize_codex_store()
     data = read_json(CODEX_PROFILES_PATH, {"version": 1, "profiles": []})
     profiles = list(data.get("profiles") or [])
@@ -1027,6 +1084,8 @@ conversationDetailMode = "STEPS_COMMANDS"
 '''
     if existing:
         config = preserve_mcp_server_sections(config, existing)
+        if codex_defaults.enabled(sys.modules[__name__]):
+            config = codex_defaults.preserve_desktop(config, existing)
     write_text_atomic(config_path, config)
 
 
@@ -2497,6 +2556,8 @@ def refresh_codex_models(
 
 
 def auto_refresh_codex_models(profile: dict[str, Any]) -> None:
+    if not profile_archive.codex_view(CODEX_PROFILES_PATH, [profile]):
+        return
     result = refresh_codex_models(profile)
     if result["status"] == "updated":
         print(f"Model catalog refreshed: added {result['added']} model(s); default unchanged.", file=sys.stderr)
@@ -2543,7 +2604,10 @@ def codex_models_main(args: list[str]) -> int:
         print("Error: could not read Codex profile metadata.", file=sys.stderr)
         return 1
     if all_profiles:
-        selected_profiles = profiles
+        selected_profiles = [
+            p for p in profile_archive.codex_view(CODEX_PROFILES_PATH, profiles)
+            if p.get("type", "api_key") == "api_key"
+        ]
     else:
         selected = select_codex_profile(profiles, requested)
         if not selected:
@@ -2677,6 +2741,8 @@ def ensure_codex_desktop_coding_mode(home: Path) -> None:
             break
 
     if detail_index is not None:
+        if codex_defaults.enabled(sys.modules[__name__]):
+            return
         current = lines[detail_index]
         replacement = f'conversationDetailMode = "STEPS_COMMANDS"{newline}'
         if current != replacement:
@@ -2842,6 +2908,7 @@ def show_codex_profiles(profiles: list[dict[str, Any]]) -> None:
             f"[{index}] {profile.get('name')}  {profile.get('type', 'api_key')}  {profile.get('baseUrl') or 'ChatGPT'}  "
             f"cli={'custom' if profile.get('useCustomCodexCli') else 'official'}  "
             f"lastUsed={profile.get('lastUsedAt') or '-'}"
+            f"{' [archived]' if profile.get('archivedAt') else ''}"
         )
 
 
@@ -2863,6 +2930,7 @@ def codex_profile_metadata(profile: dict[str, Any]) -> dict[str, Any]:
         "useCustomCodexCli": bool(profile.get("useCustomCodexCli", False)),
         "createdAt": profile.get("createdAt"),
         "lastUsedAt": profile.get("lastUsedAt"),
+        **({"archivedAt": profile["archivedAt"]} if profile.get("archivedAt") else {}),
     }
 
 
@@ -2914,6 +2982,9 @@ def add_codex_profile(
         return 1
 
     existing = selected or find_profile(profiles, profile_name)
+    if existing and (existing.get("id") or existing.get("name")) in profile_archive.read(CODEX_PROFILES_PATH):
+        print("Error: that profile is archived. Restore it before editing or use a new name.", file=sys.stderr)
+        return 1
     if existing and existing.get("type", "api_key") != "api_key":
         print("Error: this name belongs to a ChatGPT profile; use 'apicodex account'.", file=sys.stderr)
         return 1
@@ -3060,6 +3131,9 @@ def add_codex_profile(
         profile["modelCatalog"] = "models.json"
     profile["credentialId"] = credential_id
     profile["lastUsedAt"] = now_iso()
+    if not existing:
+        codex_defaults.prepare(sys.modules[__name__], profile, new=True,
+                               keep_effort=reasoning_effort is not None)
     updated = [profile if item.get("id") == profile.get("id") else item for item in profiles]
     if not any(item.get("id") == profile.get("id") for item in profiles):
         updated.append(profile)
@@ -3071,20 +3145,21 @@ def add_codex_profile(
 
 def remove_codex_profile(requested: str | None = None) -> int:
     profiles = load_codex_profiles()
-    if not profiles:
-        show_codex_profiles(profiles)
+    visible = profile_archive.codex_view(CODEX_PROFILES_PATH, profiles)
+    if not visible and not requested:
+        print("No active profiles. Use 'apicodex list --archived' to see archived profiles.")
         return 0
     if requested:
-        profile = find_profile(profiles, requested)
+        profile = find_profile(visible, requested)
     else:
-        show_codex_profiles(profiles)
+        show_codex_profiles(visible)
         choice = input("Remove which profile number or name: ").strip()
-        if choice.isdigit() and 1 <= int(choice) <= len(profiles):
-            profile = profiles[int(choice) - 1]
+        if choice.isdigit() and 1 <= int(choice) <= len(visible):
+            profile = visible[int(choice) - 1]
         else:
-            profile = find_profile(profiles, choice)
+            profile = find_profile(visible, choice)
     if not profile:
-        print("Error: profile was not found.", file=sys.stderr)
+        print("Error: no active profile found. Restore archived profiles before removal.", file=sys.stderr)
         return 1
     if profile.get("type") == "chatgpt":
         from codex_accounts import main as account_main
@@ -3165,6 +3240,10 @@ def select_codex_profile(profiles: list[dict[str, Any]], requested: str | None, 
         if not profile:
             print(f"Error: Codex profile '{requested}' was not found.", file=sys.stderr)
         return profile
+    profiles = profile_archive.codex_view(CODEX_PROFILES_PATH, profiles)
+    if not profiles:
+        print("No active profiles. Use 'apicodex list --archived' to see archived profiles.")
+        return None
     if len(profiles) == 1:
         return profiles[0]
 
@@ -3379,6 +3458,7 @@ def launch_codex_desktop(
         return 1
     sync_codex_shared_mcp(profiles)
 
+    codex_defaults.prepare(sys.modules[__name__], selected)
     dream_skin_id = dream_skin_instance_id(selected)
     desktop_data.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not ensure_codex_keyring_auth(home, api_key, selected):
@@ -3540,6 +3620,7 @@ def launch_codex_vscode(
         return 1
     sync_codex_shared_mcp(profiles)
 
+    codex_defaults.prepare(sys.modules[__name__], selected)
     profile_id = slugify(str(selected.get("id") or selected.get("name") or "default"))
     from codex_api_storage import surface_home
     try:
@@ -3578,6 +3659,9 @@ def codex_help() -> None:
   apicodex --setup                 Alias for --api-add
   apicodex --api-list              List saved API profiles
   apicodex --api-list --json       List non-sensitive profile metadata as JSON
+  apicodex list [--all | --archived] [--json]
+  apicodex archive NAME... [--dry-run]  Hide API profiles on this device
+  apicodex restore NAME... [--dry-run]  Show archived profiles again
   apicodex --api-profile <name>    Start a specific API profile
   apicodex --api-remove            Unregister/archive a saved API profile
   apicodex keys add PROFILE NAME   Save another API key with the same chat history
@@ -3585,13 +3669,17 @@ def codex_help() -> None:
   apicodex keys use PROFILE NAME   Select a saved key for non-interactive launches
   apicodex sync                    Choose which API upstreams to sync between devices
   apicodex models refresh          Refresh local model catalogs with saved keys
-  apicodex models refresh --all    Refresh every profile's local catalog override
+  apicodex models refresh --all    Refresh active API profiles' local catalog overrides
   apicodex models refresh --api-profile NAME --dry-run
                                    Preview additions without changing profile files
   apicodex shared enable --account Share account MCP config with API profiles
   apicodex shared sync             Refresh shared MCP config now
   apicodex shared status           Show account MCP sharing status
   apicodex shared disable          Remove managed MCP copies from API profiles
+  apicodex defaults enable --account  Seed new API profiles from official Desktop settings
+  apicodex defaults apply NAME [--dry-run]  Apply initial preferences to one API profile
+  apicodex defaults sync-agents [--dry-run]  Refresh global AGENTS.md for all profiles
+  apicodex defaults status | disable  Check or stop automatic defaults and rule sync
   apicodex account --help          Manage isolated ChatGPT subscription accounts
   apicodex account add NAME        Create an account profile without opening login
   apicodex account import NAME --file PATH  Import selected OAuth JSON (Windows)
@@ -3655,6 +3743,10 @@ def codex_main(args: list[str]) -> int:
     if args == ["--help"]:
         codex_help()
         return 0
+    if args and args[0] in ("archive", "restore"):
+        return profile_archive.command(sys.modules[__name__], "codex", args)
+    if args and args[0] == "list":
+        return profile_archive.list_command(sys.modules[__name__], "codex", args[1:])
     if args and args[0] == "sync":
         return upstream_sync_main(args[1:])
     if args and args[0] == 'keys':
@@ -3695,6 +3787,8 @@ def codex_main(args: list[str]) -> int:
         return codex_share_main(args[1:])
     if args and args[0] == "shared":
         return codex_shared_main(args[1:])
+    if args and args[0] == "defaults":
+        return codex_defaults.main(args[1:], sys.modules[__name__])
     pass_through: list[str] = []
     requested: str | None = None
     add_name: str | None = None
@@ -3945,12 +4039,8 @@ def codex_main(args: list[str]) -> int:
             return 1
         return launch_codex_vscode(profiles, selected)
     if do_list:
-        profiles = load_codex_profiles()
-        if do_json:
-            return 0 if show_codex_profiles_json(profiles) else 1
-        else:
-            show_codex_profiles(profiles)
-        return 0
+        flags = pass_through + (["--json"] if do_json else [])
+        return profile_archive.list_command(sys.modules[__name__], "codex", flags)
     if do_remove:
         return remove_codex_profile(requested)
     if do_add:
@@ -4013,6 +4103,7 @@ def codex_main(args: list[str]) -> int:
         return 1
     sync_codex_shared_mcp(profiles)
 
+    codex_defaults.prepare(sys.modules[__name__], selected)
     add_current_project_trust(home)
     update_codex_last_used(selected)
     if sys.platform == "darwin":
@@ -4102,7 +4193,9 @@ def _merge_claude_edits(baseline: dict[str, Any], edited: dict[str, Any], curren
     return merged
 
 
-def load_claude_config() -> dict[str, Any]:
+def load_claude_config(*, read_only: bool = False) -> dict[str, Any]:
+    if read_only:
+        return _read_claude_config()
     with _claude_config_lock():
         config = _read_claude_config()
         changed = migrate_claude_secrets(config, SECRET_STORE)
@@ -4392,6 +4485,7 @@ def claude_node_metadata(name: str, node: dict[str, Any]) -> dict[str, Any]:
         "configDir": config_dir,
         "vscodeData": str((CLAUDE_VSCODE_DATA_ROOT / claude_node_slug(name, node)).resolve()),
         "lastUsedAt": node.get("lastUsedAt"),
+        **({"archivedAt": node["archivedAt"]} if node.get("archivedAt") else {}),
     }
 
 
@@ -5173,6 +5267,8 @@ def show_claude_nodes(config: dict[str, Any]) -> None:
     current = config.get("current")
     for index, (name, node) in enumerate(nodes.items(), 1):
         marker = " [current]" if name == current else ""
+        if node.get("archivedAt"):
+            marker += " [archived]"
         print(f"[{index}] {name}{marker}")
         if is_claude_codex_bridge(node):
             print(
@@ -5346,6 +5442,9 @@ def add_claude_node(config: dict[str, Any], requested: str | None = None) -> int
         print("Error: node name cannot be empty.", file=sys.stderr)
         return 1
     existing = (config.get("nodes") or {}).get(name)
+    if existing is not None and name in profile_archive.read(CLAUDE_CONFIG_PATH):
+        print("Error: that node is archived. Restore it before editing or use a new name.", file=sys.stderr)
+        return 1
     if existing is not None and input(f"Node '{name}' exists. Overwrite? (y/N): ").strip().lower() != "y":
         print("Cancelled.")
         return 0
@@ -5466,6 +5565,9 @@ def add_claude_codex_bridge(
         print("Error: bridge node name cannot be empty.", file=sys.stderr)
         return 1
     existing = (config.get("nodes") or {}).get(name)
+    if existing is not None and name in profile_archive.read(CLAUDE_CONFIG_PATH):
+        print("Error: that node is archived. Restore it before editing or use a new name.", file=sys.stderr)
+        return 1
     if existing and not is_claude_codex_bridge(existing):
         print(
             f"Error: Claude node '{name}' already exists and is not a Codex bridge.",
@@ -5562,12 +5664,13 @@ def add_claude_codex_bridge(
 
 
 def remove_claude_node(config: dict[str, Any], name: str | None) -> int:
-    nodes = config.get("nodes") or {}
-    if not nodes:
-        show_claude_nodes(config)
+    visible = profile_archive.claude_view(CLAUDE_CONFIG_PATH, config)
+    nodes = visible["nodes"]
+    if not nodes and not name:
+        print("No active nodes. Use 'apiclaude list --archived' to see archived nodes.")
         return 0
     if not name:
-        show_claude_nodes(config)
+        show_claude_nodes(visible)
         choice = input("Remove which node number or name: ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(nodes):
             name = list(nodes.keys())[int(choice) - 1]
@@ -5577,7 +5680,7 @@ def remove_claude_node(config: dict[str, Any], name: str | None) -> int:
         print("Error: specify node name.", file=sys.stderr)
         return 1
     if name not in nodes:
-        print(f"Error: node '{name}' was not found.", file=sys.stderr)
+        print(f"Error: no active node '{name}'. Restore archived nodes before removal.", file=sys.stderr)
         return 1
     if input(f"Remove '{name}'? Type YES to confirm: ") != "YES":
         print("Cancelled.")
@@ -5659,14 +5762,18 @@ def _remove_claude_node_locked(
 
 
 def select_claude_node(config: dict[str, Any]) -> str | None:
-    nodes = config.get("nodes") or {}
+    visible = profile_archive.claude_view(CLAUDE_CONFIG_PATH, config)
+    nodes = visible["nodes"]
     if not nodes:
-        print("No Claude API nodes saved. Use 'apiclaude add' to add one.")
+        print("No active Claude API nodes. Use 'apiclaude add' or 'apiclaude restore NAME'.")
         return None
     if len(nodes) == 1:
         return next(iter(nodes.keys()))
-    show_claude_nodes(config)
-    current = config.get("current")
+    show_claude_nodes(visible)
+    hidden = len(config.get("nodes") or {}) - len(nodes)
+    if hidden:
+        print(f"Archived: {hidden} (apiclaude list --archived)")
+    current = visible.get("current")
     prompt = f"Choose number or name [{current}]: " if current else "Choose number or name: "
     choice = input(prompt).strip()
     if not choice and current in nodes:
@@ -6430,15 +6537,156 @@ def launch_claude_vscode(config: dict[str, Any], name: str) -> int:
     )
 
 
-def upgrade_claude() -> int:
-    """Update Claude Code through its official CLI command."""
+def _claude_version(command: list[str], environment: dict[str, str], expected: str | None = None) -> str:
+    if _claude_npm_placeholder(command[-1]):
+        raise ValueError("Claude Code version check failed because the npm executable is still a placeholder.")
+    try:
+        result = subprocess.run(
+            _cli_command_line(command, ["--version"]),
+            env={**environment, "DISABLE_AUTOUPDATER": "1"},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Claude Code version check failed: {exc}") from exc
+    match = re.fullmatch(r"(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s+\(Claude Code\))?", result.stdout.strip())
+    if result.returncode != 0 or not match:
+        raise ValueError("Claude Code version check failed. The executable did not report a working version.")
+    version = match[1]
+    if expected is not None and version != expected:
+        raise ValueError(f"Claude Code version check failed. npm installed {expected}, but the executable reported {version}.")
+    return version
 
-    print("Updating Claude Code...")
-    return run_command(
-        "claude",
-        ["update"],
-        env_remove=CLAUDE_UPDATE_ENV_REMOVE,
+
+def _npm_claude_manifest(package: Path) -> tuple[str, str]:
+    metadata = json.loads((package / "package.json").read_text(encoding="utf-8-sig"))
+    if isinstance(metadata, dict) and metadata.get("name") == CLAUDE_NPM_PACKAGE:
+        version = metadata.get("version")
+        bins = metadata.get("bin")
+        executable = bins.get("claude") if isinstance(bins, dict) else None
+        if isinstance(version, str) and executable in ("bin/claude.exe", "bin/claude", "cli.js"):
+            return version, executable
+    raise ValueError("Claude Code has an invalid npm package manifest.")
+
+
+def _verify_staged_npm_claude(package: Path, environment: dict[str, str]) -> str:
+    expected, executable = _npm_claude_manifest(package)
+    command = [str(package / executable)]
+    if executable == "cli.js":
+        node = shutil.which("node", path=environment.get("PATH"))
+        if not node:
+            raise ValueError("Node.js is required to verify this Claude Code npm package.")
+        command.insert(0, node)
+    return _claude_version(command, environment, expected)
+
+
+def _publish_npm_claude(stage: Path, prefix: Path, package: Path, version: str, environment: dict[str, str]) -> None:
+    shims = [Path(name) for name in ("claude", "claude.cmd", "claude.ps1")] if os.name == "nt" else [Path("bin/claude")]
+    paths = [package, *shims]
+    if not all((stage / path).exists() for path in paths):
+        raise ValueError("npm did not create the expected Claude Code launchers. The current installation was retained.")
+    if os.name != "nt" and (stage / shims[0]).readlink().is_absolute():
+        raise ValueError("npm created a non-relocatable Claude Code launcher. The current installation was retained.")
+    backup = Path(tempfile.mkdtemp(prefix=".apiclaude-backup-", dir=prefix))
+    undo: list[tuple[Path, Path]] = []
+    try:
+        for index, path in enumerate(paths):
+            installed = prefix / path
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            previous = backup / str(index)
+            if os.path.lexists(installed):
+                installed.replace(previous)
+                undo.append((previous, installed))
+            (stage / path).replace(installed)
+            undo.append((installed, stage / path))
+        command = find_claude_cli_command(environment)
+        if not command or _claude_npm_install(command) != (prefix, package):
+            raise ValueError("The verified npm package is not the Claude Code executable selected by apiclaude.")
+        _claude_version(command, environment, version)
+    except BaseException:
+        rollback_failed = False
+        for source, target in reversed(undo):
+            try:
+                source.replace(target)
+            except OSError:
+                rollback_failed = True
+        if rollback_failed:
+            raise OSError(f"Could not fully restore the previous Claude Code installation. Recovery files are in {backup}.")
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+    if backup.exists():
+        print(f"Previous Claude Code files are still in use or could not be cleaned up: {backup}", file=sys.stderr)
+
+
+def _upgrade_npm_claude(prefix: Path, package: Path, environment: dict[str, str]) -> str:
+    from codex_accounts import AccountError, operation_lock
+
+    npm = shutil.which("npm", path=environment.get("PATH"))
+    if not npm:
+        raise ValueError("npm was not found on PATH. The current Claude Code installation was retained.")
+    npm_info = subprocess.run(
+        _cli_command_line([npm], ["--version"]), env=environment, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
     )
+    npm_version = re.match(r"(\d+)\.", npm_info.stdout.strip())
+    if npm_info.returncode != 0 or not npm_version:
+        raise ValueError("Could not determine the npm version. The current Claude Code installation was retained.")
+    try:
+        with operation_lock(prefix / ".apiclaude-update.lock"), tempfile.TemporaryDirectory(
+            prefix=".apiclaude-update-", dir=prefix, ignore_cleanup_errors=True,
+        ) as directory:
+            stage = Path(directory)
+            args = [
+                "install", "--global", "--prefix", str(stage), "--include=optional", "--foreground-scripts",
+                "--bin-links=true", "--ignore-scripts=false", "--no-audit", "--no-fund", f"{CLAUDE_NPM_PACKAGE}@latest",
+            ]
+            if int(npm_version[1]) >= 12:
+                args.append(f"--allow-scripts={CLAUDE_NPM_PACKAGE}")
+            result = subprocess.run(_cli_command_line([npm], args), env=environment)
+            if result.returncode != 0:
+                raise ValueError(f"npm exited with code {result.returncode}. The current Claude Code installation was retained.")
+            version = _verify_staged_npm_claude(stage / package, environment)
+            _publish_npm_claude(stage, prefix, package, version, environment)
+            return version
+    except AccountError as exc:
+        raise ValueError("Could not acquire the Claude Code update lock. Retry when the other updater finishes.") from exc
+
+
+def upgrade_claude(*, check_only: bool = False) -> int:
+    environment = {key: value for key, value in os.environ.items() if key not in CLAUDE_UPDATE_ENV_REMOVE}
+    try:
+        command = find_claude_cli_command(environment)
+        if not command:
+            raise ValueError("command not found: claude")
+        npm_install = _claude_npm_install(command)
+        if check_only:
+            expected = _npm_claude_manifest(npm_install[0] / npm_install[1])[0] if npm_install else None
+            version = _claude_version(command, environment, expected)
+        elif npm_install:
+            print("Staging the Claude Code npm update...", flush=True)
+            version = _upgrade_npm_claude(*npm_install, environment)
+        else:
+            code = run_command("claude", ["update"], env_remove=CLAUDE_UPDATE_ENV_REMOVE)
+            if code != 0:
+                return code
+            command = find_claude_cli_command(environment)
+            if not command:
+                raise ValueError("Claude Code version check failed. The updater left no usable launch command.")
+            version = _claude_version(command, environment)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Verified Claude Code {version}.")
+    return 0
+
+
+def _claude_update_main(args: list[str]) -> int:
+    if args not in ([], ["--check"]):
+        print("Error: usage: apiclaude update [--check].", file=sys.stderr)
+        return 1
+    return upgrade_claude(check_only=bool(args))
 
 
 def set_claude_node_mode(config: dict[str, Any], name: str, requested: str | None) -> int:
@@ -6520,6 +6768,9 @@ def claude_help() -> None:
   apiclaude --setup                Alias for --api-add
   apiclaude --api-list             List saved API nodes
   apiclaude --api-list --json      List non-sensitive node metadata as JSON
+  apiclaude list [--all | --archived] [--json]
+  apiclaude archive NAME... [--dry-run]  Hide nodes on this device
+  apiclaude restore NAME... [--dry-run]  Show archived nodes again
   apiclaude --api-profile <name>   Start a specific API node
   apiclaude --yolo                 Start with all permission checks bypassed
   apiclaude --api-remove           Unregister/archive a saved API node
@@ -6546,7 +6797,8 @@ def claude_help() -> None:
   apiclaude desktop-models NODE [MODEL ... | --auto] [--1m | --standard]
                                    Show/override models and their context mode
   apiclaude desktop-token [NODE]   Print the securely stored local gateway token
-  apiclaude --up                   Update Claude Code
+  apiclaude --up | update          Update Claude Code and verify the installed version
+  apiclaude update --check         Verify the current Claude Code installation
   apiclaude --api-help             Show this help
   apiclaude shared enable --account Share account user MCP with isolated nodes
   apiclaude shared enable --account --instructions --skills
@@ -6668,18 +6920,12 @@ def claude_desktop_worker_main(args: list[str]) -> int:
 def claude_legacy_main(args: list[str]) -> int:
     """Dispatch the original subcommand style (add/list/current/...)."""
 
-    config = load_claude_config()
     command = args[0]
+    if command == "list":
+        return profile_archive.list_command(sys.modules[__name__], "claude", args[1:])
+    config = load_claude_config()
     if command == "add":
         return add_claude_node(config)
-    if command == "list":
-        if args[1:] == ["--json"]:
-            return 0 if show_claude_nodes_json(config) else 1
-        if len(args) != 1:
-            print("Error: usage: apiclaude list [--json].", file=sys.stderr)
-            return 1
-        show_claude_nodes(config)
-        return 0
     if command == "vscode":
         if len(args) > 2:
             print("Error: usage: apiclaude vscode [NAME].", file=sys.stderr)
@@ -6716,7 +6962,7 @@ def claude_legacy_main(args: list[str]) -> int:
         return 0
     if command == "mode":
         if len(args) < 2:
-            show_claude_nodes(config)
+            show_claude_nodes(profile_archive.claude_view(CLAUDE_CONFIG_PATH, config))
             return 0
         return set_claude_node_mode(config, args[1], args[2] if len(args) > 2 else None)
     if command == "proxy":
@@ -6728,7 +6974,7 @@ def claude_legacy_main(args: list[str]) -> int:
     if command == "remove":
         return remove_claude_node(config, args[1] if len(args) > 1 else None)
     # command == "run"
-    current = config.get("current")
+    current = profile_archive.claude_view(CLAUDE_CONFIG_PATH, config)["current"]
     if not current:
         print("No current Claude node. Use 'apiclaude add' or 'apiclaude'.", file=sys.stderr)
         return 1
@@ -6736,6 +6982,8 @@ def claude_legacy_main(args: list[str]) -> int:
 
 
 def claude_main(args: list[str]) -> int:
+    if args and args[0] in ("archive", "restore"):
+        return profile_archive.command(sys.modules[__name__], "claude", args)
     if args and args[0] == "sync":
         return upstream_sync_main(args[1:])
     if args and args[0] == "keys":
@@ -6747,10 +6995,7 @@ def claude_main(args: list[str]) -> int:
     if args and args[0] == "shared":
         return claude_shared_main(args[1:])
     if args and args[0] in ("--up", "update"):
-        if len(args) != 1:
-            print("Error: the update command does not accept arguments.", file=sys.stderr)
-            return 1
-        return upgrade_claude()
+        return _claude_update_main(args[1:])
     if args and args[0] in ("help", "-h", "--help", "--api-help"):
         claude_help()
         return 0
@@ -6852,6 +7097,9 @@ def claude_main(args: list[str]) -> int:
         )
         return 1
 
+    if do_list and not (desktop_actions or do_proxy or do_vscode):
+        flags = pass_through + (["--json"] if do_json else [])
+        return profile_archive.list_command(sys.modules[__name__], "claude", flags)
     config = load_claude_config()
     if do_desktop or do_desktop_foreground:
         if do_vscode or do_add or do_list or do_remove or do_proxy or do_json or pass_through:
@@ -6901,11 +7149,6 @@ def claude_main(args: list[str]) -> int:
             return 1
         selected = requested or select_claude_node(config)
         return launch_claude_vscode(config, selected) if selected else 1
-    if do_list:
-        if do_json:
-            return 0 if show_claude_nodes_json(config) else 1
-        show_claude_nodes(config)
-        return 0
     if do_remove:
         return remove_claude_node(config, requested)
     if do_add:
@@ -6949,14 +7192,20 @@ def apiagent_main(args: list[str]) -> int:
         return codex_main(rest)
     if target in ("claude", "cl"):
         return claude_main(rest)
+    if target == "claude-cli":
+        if rest and rest[0] == "update":
+            return _claude_update_main(rest[1:])
+        return run_command("claude", rest, guard_claude_settings=False)
     if target == "sync":
         return upstream_sync_main(rest)
     if target in ("list", "ls"):
+        if rest not in ([], ["--all"], ["--archived"]):
+            print("Usage: apiagent list [--all | --archived]", file=sys.stderr)
+            return 1
         print("Codex API profiles")
-        show_codex_profiles(load_codex_profiles())
+        profile_archive.list_command(sys.modules[__name__], "codex", rest)
         print("\nClaude API nodes")
-        show_claude_nodes(load_claude_config())
-        return 0
+        return profile_archive.list_command(sys.modules[__name__], "claude", rest)
     print(f"Unknown apiagent target: {args[0]}", file=sys.stderr)
     apiagent_help()
     return 1

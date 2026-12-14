@@ -53,6 +53,19 @@ def test_anyrouter_menu_and_explicit_key_still_route_to_api(account, monkeypatch
     assert calls == [[], ["--key", "account-2"], ["anyrouter"]]
 
 
+def test_archived_anyrouter_keeps_google_account_labels_in_desktop_menu(account, monkeypatch, capsys):
+    config = account.root / "api-profiles/anyrouter.json"
+    write_json_atomic(config, {})
+    write_json_atomic(config.with_suffix(".archive.json"), {
+        "version": 1, "archived": {"anyrouter": "2026-12-14T00:00:00Z"},
+    })
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert mod.account_command(account.root, []) == 0
+    menu = capsys.readouterr().out
+    assert "[1] a@example.invalid (A)" in menu and "[2] b@example.invalid (B)" in menu
+    assert "AnyRouter" not in menu
+
+
 def test_desktop_shares_exact_cli_data_and_keeps_other_accounts_separate(account):
     apiagy.prepare_profile(account.home)
     history = account.native / "conversations/existing.db"

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import uuid
 import warnings
 
+import profile_archive
 from claude_api_keys import node_keys, set_node_keys
 from codex_accounts import operation_lock, registry_profiles
 from codex_api_keys import saved_keys, validated_key_name
@@ -121,9 +122,13 @@ def validate(api: Any, entries: Any) -> None:
                     raise SyncError("Invalid Claude model setting.")
 
 
-def _source_records(api: Any) -> list[tuple[str, str, dict]]:
+def _source_records(api: Any, *, include_archived: bool = False) -> list[tuple[str, str, dict]]:
     profiles = registry_profiles(api)
-    nodes = api._read_claude_config()["nodes"]
+    config = api._read_claude_config()
+    if not include_archived:
+        profiles = profile_archive.codex_view(api.CODEX_PROFILES_PATH, profiles)
+        config = profile_archive.claude_view(api.CLAUDE_CONFIG_PATH, config)
+    nodes = config["nodes"]
     return [
         ("codex", p.get("name") or p.get("id"), p)
         for p in profiles if p.get("type", "api_key") == "api_key"
@@ -153,7 +158,7 @@ def collect(api: Any, requested: list[str]) -> list[dict]:
     selectors = {name.casefold() for name in requested}
     found: set[str] = set()
     entries: list[dict] = []
-    for family, name, record in _source_records(api):
+    for family, name, record in _source_records(api, include_archived=bool(selectors)):
         name = _text(name, 120)
         if selectors and name.casefold() not in selectors:
             continue
@@ -312,6 +317,9 @@ def _commit(api: Any, entry: dict, registry: Any, existing: dict | None,
     _, saved, _ = _target(api, family, name)
     if saved != record:
         raise SyncError("Could not verify the registry write. Both sets of credentials were retained.")
+    if family == "codex" and existing is None:
+        from codex_defaults import prepare
+        prepare(api, record, new=True, keep_effort=True)
     for label in changes:
         reference = refs.get(label, "")
         if reference.startswith(f"{CREDENTIAL_PREFIX}{family}:") and reference not in combined.values():

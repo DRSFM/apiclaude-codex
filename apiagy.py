@@ -390,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         print("apiagy [ACCOUNT | default ACCOUNT] [-- AGY_ARGS]\n"
               "apiagy anyrouter [-- AGY_ARGS]\n"
               "apiagy --desktop [ACCOUNT | default ACCOUNT | anyrouter] [--key NAME]\n"
-              "apiagy api {list,import-codex,use} ...\n"
+              "apiagy api {list,import-codex,use,archive,restore} ...\n"
               "apiagy account {list,login,import-windows,import-encrypted} [NAME] [FILE]")
         return 0
     try:
@@ -434,8 +434,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Saved Google login for '{options.name}'.")
             return 0
         names = manager.names()
-        api_available = api_profiles.config.exists()
+        api_available = api_profiles.visible()
         if not names and not api_available:
+            if api_profiles.config.exists():
+                raise AgyError("No active profiles. Run 'apiagy api restore anyrouter' to show the API profile.")
             raise AgyError("No Google accounts saved. Start with 'apiagy account login NAME'.")
         shared = False
         labels = manager.display_labels(names) if not args or args == [SHARED] else None

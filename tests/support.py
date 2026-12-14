@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +46,18 @@ class KeychainIsolationMixin(unittest.TestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        # Mocked registry loaders still resolve per-device archive files beside
+        # these paths. Never let an identically named real profile affect a test.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        for name, path in (
+            ("CODEX_PROFILES_PATH", root / ".codex-api" / "profiles.json"),
+            ("CLAUDE_CONFIG_PATH", root / ".apiclaude_config.json"),
+        ):
+            registry = patch(f"apiagent.{name}", path)
+            registry.start()
+            self.addCleanup(registry.stop)
         self.fake_keychain = _FakeKeychain()
         if sys.platform != "darwin":
             return
