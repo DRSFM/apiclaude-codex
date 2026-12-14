@@ -86,6 +86,10 @@ def test_named_accounts_keep_separate_history_and_refresh_credentials(manager, m
                                               (["2"], ("B", False)), (["0", ""], None)])
 def test_menu_routes_account_and_history(choices, expected, monkeypatch, capsys, tmp_path):
     observed = []
+    store = MemoryStore()
+    store.values = {"a": sample("a"), "b": sample("b")}
+    monkeypatch.setattr(apiagy, "SecureStore", lambda _: store)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     executable = str(tmp_path / "agy.exe")
     monkeypatch.setattr(apiagy, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(apiagy.shutil, "which", lambda _: executable)
@@ -97,7 +101,15 @@ def test_menu_routes_account_and_history(choices, expected, monkeypatch, capsys,
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
     assert apiagy.main([]) == 0
     assert observed == ([(executable, *expected)] if expected else [])
-    assert "[0] Default (official history)" in capsys.readouterr().out
+    menu = capsys.readouterr().out
+    assert "[0] Default (official history)" in menu
+    assert "[1] a@example.invalid (A)" in menu and "[2] b@example.invalid (B)" in menu
+    assert "synthetic" not in menu and "initial" not in menu
+
+
+def test_display_labels_fall_back_to_alias_on_missing_or_unreadable_login(manager):
+    manager.store.values["b"] = "not-json"
+    assert manager.display_labels(["A", "B", "C"]) == {"A": "a@example.invalid (A)"}
 
 
 def test_staging_verifies_encryption_before_writing(tmp_path, monkeypatch):

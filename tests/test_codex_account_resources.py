@@ -39,6 +39,25 @@ class SharedResourcesTests(unittest.TestCase):
         self.assertNotIn('"file"', merged)
         self.assertEqual(resources.merge_config(merged, source), merged)
 
+    def test_bundled_marketplace_source_follows_the_selected_account(self):
+        generated = self.source / '.tmp/bundled-marketplaces/openai-bundled'
+        source = ('[marketplaces."openai-bundled"]\nsource_type = "local"\n'
+                  f'source = {json.dumps(str(generated))} # generated\n'
+                  '[marketplaces.custom]\nsource_type = "local"\nsource = "/other/catalog"\n')
+        (self.source / 'config.toml').write_text(source)
+        resources.sync(self.home, self.source, apiagent)
+        updated = (self.home / 'config.toml').read_text(encoding="utf-8")
+        local = self.home / '.tmp/bundled-marketplaces/openai-bundled'
+        self.assertIn(f'source = {json.dumps(str(local), ensure_ascii=False)} # generated', updated)
+        self.assertIn('source = "/other/catalog"', updated)
+        self.assertEqual((self.source / 'config.toml').read_text(), source)
+        self.assertFalse(resources.sync(self.home, self.source, apiagent, dry_run=True)['configChanged'])
+
+    def test_custom_or_remote_marketplace_is_not_rebased(self):
+        for mode, path in [('local', '/custom/catalog'), ('remote', '/tmp/.tmp/bundled-marketplaces/openai-bundled')]:
+            text = f"[marketplaces.openai-bundled]\nsource_type = '{mode}'\nsource = '{path}'\n"
+            self.assertEqual(resources._account_marketplace_sources(text, self.home), text)
+
     def test_multiline_values_array_tables_and_top_level_order(self):
         source = '''marketplaces = [
   "/shared/plugins",

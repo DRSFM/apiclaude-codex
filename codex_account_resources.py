@@ -229,6 +229,28 @@ def merge_config(target: str, source: str) -> str:
     return merged
 
 
+def _account_marketplace_sources(text: str, home: Path) -> str:
+    """Keep Desktop's generated bundled catalog inside the selected account."""
+    result = []
+    for root, block in config_parts(text):
+        header = re.fullmatch(r"\s*\[(.*?)\]\s*(?:#.*)?", block.splitlines()[0])
+        keys = _split_toml_dotted_key(header[1]) if header else ()
+        if root == 'marketplaces' and keys == ('marketplaces', 'openai-bundled'):
+            local = re.search(r"(?m)^\s*source_type\s*=\s*(['\"])local\1\s*(?:#.*)?$", block)
+            source = re.search(
+                r"(?m)^[ \t]*source[ \t]*=[ \t]*('[^'\r\n]*'|\"(?:\\.|[^\"\\\r\n])*\")[ \t]*(?:#.*)?$",
+                block,
+            )
+            if local and source:
+                normalized = re.sub(r'[/\\]+', '/', source[1]).strip("'\"")
+                if normalized.endswith('/.tmp/bundled-marketplaces/openai-bundled'):
+                    account_root = home / '.tmp' / 'bundled-marketplaces' / 'openai-bundled'
+                    block = (block[:source.start(1)] + json.dumps(str(account_root), ensure_ascii=False)
+                             + block[source.end(1):])
+        result.append(block)
+    return ''.join(result)
+
+
 def _redirected(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
@@ -345,6 +367,7 @@ def sync(home: Path, default_home: Path, api: Any, *, dry_run: bool = False) -> 
     before = config.read_text(encoding="utf-8-sig")
     source_text = source_config.read_text(encoding="utf-8-sig") if source_config.exists() else None
     updated = merge_config(before, source_text) if source_text is not None else before
+    updated = _account_marketplace_sources(updated, home)
     report: dict[str, Any] = {"source": str(default_home), "home": str(home), "dryRun": dry_run,
                              "directories": list(DIRECTORIES), "configChanged": updated != before,
                              "conflictsRetainedInBackup": [], "deferredDirectories": [], "backup": None}

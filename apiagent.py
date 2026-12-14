@@ -3615,7 +3615,7 @@ def codex_help() -> None:
   apicodex vision disable PROFILE... Disable a Profile's vision fallback
   apicodex share --help            Manage portable local conversation snapshots
   apicodex --up                    Update the Codex CLI
-  apicodex --api-help              Show this help
+  apicodex --help, --api-help      Show this help
 
 Any remaining arguments are passed to codex."""
     )
@@ -3652,6 +3652,9 @@ def codex_share_main(args: list[str]) -> int:
 
 
 def codex_main(args: list[str]) -> int:
+    if args == ["--help"]:
+        codex_help()
+        return 0
     if args and args[0] == "sync":
         return upstream_sync_main(args[1:])
     if args and args[0] == 'keys':

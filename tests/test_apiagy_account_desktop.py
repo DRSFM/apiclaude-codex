@@ -19,6 +19,7 @@ def credential(name, token="initial"):
 
 @pytest.fixture
 def account(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "test-official")
     monkeypatch.setattr(apiagy, "is_encrypted", lambda _: True)
     monkeypatch.setattr(mod, "require_desktop_executable", lambda: Path("official.exe"))
     monkeypatch.setattr(mod, "process_running", lambda _: False)
@@ -67,6 +68,7 @@ def test_desktop_shares_exact_cli_data_and_keeps_other_accounts_separate(account
     other = mod.AccountDesktop(account.root, "B")
     assert other.home != account.home and other.native != account.native
     assert env["HOME"] == str(account.home)
+    assert env["ANTIGRAVITY_USER_DATA_DIR"] == str(account.electron)
     assert not any(name.startswith("AGY_LLM_GATEWAY_") for name in env)
     account.prepare()  # Idempotent, without replacing the existing data.
     assert history.read_bytes() == before
@@ -207,22 +209,27 @@ def test_process_check_distinguishes_isolated_desktop_and_original(account, monk
 def test_google_worker_cleans_up_after_its_own_desktop_exits(account, monkeypatch):
     account.prepare()  # Create the real test junction before replacing Popen.
     seen = []
+    labels = []
+    monkeypatch.setattr("apiagy_desktop.label_desktop_windows", lambda pid, title: labels.append((pid, title)) or 1)
     class Child:
         pid = 12345
         def __init__(self, command, **kwargs):
-            assert command == ["official.exe", "--user-data-dir=" + str(account.electron)]
+            assert command == ["official.exe", "--remote-debugging-port=0",
+                               "--user-data-dir=" + str(account.electron)]
             assert "initial" not in json.dumps(command) and "synthetic" not in json.dumps(kwargs["env"])
             assert account.token.exists()
             seen.append(kwargs["env"]["USERPROFILE"])
         def poll(self):
             return None
-        def wait(self):
+        def wait(self, timeout=None):
+            assert timeout is not None
             assert mod.read_object(account.runtime)["phase"] == "running"
             account.token.write_text(credential("A", "worker-refreshed"))
             return 0
     monkeypatch.setattr(mod.subprocess, "Popen", Child)
     monkeypatch.setattr(account, "backend", lambda _: 45678)
     assert account.run("test-run") == 0
+    assert labels == [(12345, "Antigravity (a@example.invalid)")]
     assert seen == [str(account.home)]
     assert mod.read_object(account.runtime)["phase"] == "stopped"
     assert not account.token.exists() and not account.marker.exists()

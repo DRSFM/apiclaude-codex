@@ -106,6 +106,20 @@ The same account's CLI and Desktop take turns using the history and credentials;
 different accounts can run concurrently. Existing conflicting directories are
 retained and reported instead of replaced.
 
+The CLI and Desktop account menus show the saved email alongside its alias
+when available. Selection still uses the alias. Isolated Windows Desktop
+windows use the account email or AnyRouter in the title so concurrent instances
+are easier to distinguish. Each isolated instance has its own Electron data
+directory. The Windows launcher requests a dynamically assigned local debugging
+port for Desktop integrations.
+
+At startup isolated Desktop profiles mirror official plugins into their own
+`.gemini/config/plugins` directory. Local plugin settings and locally edited
+`AGENTS.md` take precedence. Existing unmanaged plugin directories stay
+independent. To keep a managed plugin independent, create a sibling file named
+`<plugin-name>.standalone` before the next launch. Otherwise files in managed
+plugin directories follow the official copy, including removals.
+
 Named Desktop credentials are staged only in EFS-encrypted files while the App
 runs, checked against the selected identity, and saved back to SecureStore before
 cleanup. A surviving native backend blocks cleanup/relaunch. After an interrupted
@@ -177,6 +191,22 @@ separate from the AnyRouter CLI, Google A/B, managed Default, and ordinary agy.
 Close only the AnyRouter Desktop window before changing its key. Starting it
 again while it is running refuses without activating or changing other windows.
 
+On Windows each AnyRouter Desktop launch updates the `codex-tui` and
+`remote-desktop-kiwi` skill entries from `~/.gemini/config/skills`. The entry
+points run the original scripts with the Windows user profile in a child process.
+The CLI thread pointer stays private. Desktop thread guards remain shared.
+The allowlist lives in `apiagy_shared.py`. A same-name local skill, an edited
+managed file, or a local MCP override takes precedence. The sync never deletes
+local files or publishes channel tools back to the official profile.
+
+Overleaf uses the existing SJTU project and bearer variable from the matching
+official and public MCP definitions. Its stdio adapter needs Python 3.11+ for
+TOML, reads the token at runtime, and accepts only the configured SJTU project
+endpoint. No token is written into the desktop configuration. The adapter
+expects the project's JSON responses and stops on redirects. Update the
+launcher, `apiagy_shared.py`, `apiagy_skill_host.ps1` and `apiagy_overleaf.py`
+together. Other Antigravity accounts and the AnyRouter CLI are unaffected.
+
 The app uses its native
 [Enterprise Gateway](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)
 with the native thinking levels in the model selector:
@@ -196,6 +226,9 @@ A small authenticated loopback gateway converts
 protobuf JSON integer strings in tool schemas (such as `maxItems: "12"`) to
 numbers accepted by AnyRouter. It preserves the tool definitions and streams
 Gemini responses; no OpenAI protocol conversion or application patch is used.
+For slow streaming requests the gateway waits up to 180 seconds for the first
+upstream data. It sends blank lines to Desktop every 30 seconds while waiting
+and stops doing so once the data starts. It never resubmits a slow request.
 The upstream key stays in SecureStore and the background worker's memory;
 Desktop receives only a temporary local gateway token. Only the configured Neon
 and Carbon model routes are allowed. The worker runs without
@@ -478,6 +511,8 @@ Named accounts follow the official default account's resources automatically:
   backed up and replaced with a local copy; subsequent synchronization leaves
   that cache to the official plugin installer. This lets browser runtime code
   resolve inside Desktop's account-specific trusted-code paths.
+  The generated local `openai-bundled` marketplace path also follows the
+  selected account. Custom and remote marketplace sources keep their own paths.
 - `AGENTS.md`, `AGENTS.override.md`, and `hooks.json` follow the default source
   by atomic copy on each launch, including source deletions. Edit those files
   in `~/.codex`. Hook review/trust state in each account's `config.toml` stays
@@ -816,6 +851,9 @@ software, change PATH, or change the selected API node/model. Custom PATH
 wrappers keep their existing behavior.
 
 ## Codex Usage
+
+Run `apicodex --help` (also available as `apicodex --api-help`) to list the
+launcher's commands.
 
 Add or update a Codex API profile with the guided setup:
 

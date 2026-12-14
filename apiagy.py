@@ -235,6 +235,22 @@ class Accounts:
         except (UnicodeError, ValueError):
             raise AgyError("The apiagy account list is invalid. It was retained.") from None
 
+    def display_labels(self, names: list[str]) -> dict[str, str]:
+        labels: dict[str, str] = {}
+        for name in names:
+            try:
+                credential = self.store.get(account_id(name))
+                data = json.loads(credential)
+                email = data.get("id_token_email") if isinstance(data, dict) else None
+                if isinstance(email, str) and email.strip():
+                    clean = "".join(c for c in email if c.isprintable()).strip()
+                    if not clean:
+                        continue
+                    labels[name] = clean if clean.casefold() == name.casefold() else f"{clean} ({name})"
+            except (KeyError, SecureStoreError, TypeError, ValueError, OSError):
+                continue
+        return labels
+
     def lock(self, name: str):
         return operation_lock(self.root / "locks" / f"{name}.lock")
 
@@ -341,11 +357,18 @@ class Accounts:
                         self.finish(marker, token, identifier, allow_logout=status == 0)
 
 
-def select(names: list[str], *, shared_available: bool, api_available: bool = False) -> str | None:
+def select(
+    names: list[str],
+    *,
+    shared_available: bool,
+    api_available: bool = False,
+    labels: dict[str, str] | None = None,
+) -> str | None:
     if shared_available:
         print("[0] Default (official history)")
     for index, name in enumerate(names, 1):
-        print(f"[{index}] {name}")
+        display = labels.get(name, name) if labels else name
+        print(f"[{index}] {display}")
     if api_available:
         print(f"[{len(names) + 1}] AnyRouter (isolated API history)")
     selection = input("Choose a number (Enter to cancel): ").strip()
@@ -415,12 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         if not names and not api_available:
             raise AgyError("No Google accounts saved. Start with 'apiagy account login NAME'.")
         shared = False
-        name = args.pop(0) if args else select(names, shared_available=bool(names), api_available=api_available)
+        labels = manager.display_labels(names) if not args or args == [SHARED] else None
+        name = args.pop(0) if args else select(
+            names, shared_available=bool(names), api_available=api_available, labels=labels,
+        )
         if name == "api:anyrouter":
             return api_profiles.launch(require_agy_executable(), args)
         if name == SHARED:
             shared = True
-            name = args.pop(0) if args else select(names, shared_available=False)
+            name = args.pop(0) if args else select(names, shared_available=False, labels=labels)
         if name is None:
             return 0
         if args[:1] == ["--"]:

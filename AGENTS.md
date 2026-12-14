@@ -32,6 +32,38 @@
 
 ## 协作修改记录
 
+### 2026-12-14 合并本机启动器改动与仓库已有功能
+
+- 修改简介：收录 apicodex 帮助、具名账号的内置插件市场路径修复、apiagy 账号菜单与窗口标签、官方插件及规则同步、流式首段等待和通用工具接入。保留独立插件和本地设置，核对插件清单中的目录边界。
+- 修改原因：安装版有尚未进入仓库的功能，仓库同时包含更新的跨设备同步和多密钥兼容代码。按功能合并，避免用旧安装文件覆盖新版逻辑。
+- 验证情况：Windows 全量 705 passed、38 skipped、324 subtests，专项 73 passed。Python 3.10 语法、PowerShell 7 解析和 Git 差异检查通过。用临时账号目录和模拟窗口验证本批合并，未启动真实窗口或改动本机安装。
+
+### 2026-12-13 同步官方 Antigravity 的通用技能和 Overleaf 到 AnyRouter 桌面
+
+- 修改简介：AnyRouter 桌面启动时单向更新 codex-tui 和 remote-desktop-kiwi 的说明及脚本入口。子进程调用官方脚本，TUI 当前线程指针单独保存，桌面对话继续共用绑定检查。保留同名本地内容、专用插件和各自的账号与历史。
+- 修改原因：原有同步只覆盖插件和全局规则。隔离环境的用户目录不同，直接复制脚本找不到账号。官方 Overleaf 配置与公共定义使用同一环境变量，桌面直读会原样发送占位符。用户同意同步，验收仅检查连接及工具清单。
+- 验证情况：全量 698 passed、38 skipped、324 subtests。安装版测试副本按本机已有启动参数和窗口等待接口适配，29 passed。当前 AnyRouter 后端技能数从 18 增至 20，刷新后 Overleaf 33 项、Quick Open 2 项就绪。窗口进程不变。启动器原件和原空 MCP 文件在 C:/tools/backups/apiagy-shared-20261213-135703/。
+- 安全说明：Overleaf 仅由专用标准输入输出进程在运行时读取公共变量。核对两处定义、交大域名和项目路径，拒绝重定向，未将凭据写入新配置。未调用论文工具、连接 Kiwi、发送对话消息或修改官方环境。
+
+### 2026-12-13 延长 AnyRouter 桌面流式请求的等待时间
+
+- 修改简介：仅更新 AnyRouter 桌面网关。首段最多等 180 秒，等待期间每 30 秒向桌面发送空行。开始转发后不插入保活内容，非流式接口沿用原逻辑。
+- 修改原因：Neon 偶尔超过 60 秒才响应，桌面端等不到响应头会重试。仅修改原来 90 秒的上游超时无法避免这个问题。
+- 验证情况：全量 685 passed、38 skipped、324 subtests，安装版网关 27 passed。真实 Antigravity 后端配模拟 Neon 上游，延迟 119 和 170 秒都只请求一次正文并收齐三段。只重开了 AnyRouter 窗口，桥接确认原对话仍可读取。原件位于 C:/tools/backups/apiagy-sse-timeout-20261213-1105/。
+- 错误处理：发出响应头前保留上游 HTTP 错误码，之后使用流内错误事件。未向真实上游发送测试消息，未改变限流策略。
+
+### 2026-12-06：为 apicodex 添加 `--help`，更新官方 Codex CLI
+
+- 修改简介：单独运行 `apicodex --help` 可直接查看启动器帮助，与 `--api-help` 等效。子命令帮助仍传给对应入口。已同步到 `C:/tools/apiagent.py`，原件备份在 `C:/tools/backups/apicodex-help-20261206-161820-234377/`。
+- 修改原因：用户希望少记一个专用帮助选项，并升级本机终端使用的 Codex CLI。
+- 验证情况：全量 675 passed、38 skipped、324 subtests。安装版两种帮助输出一致，`exec --help` 继续显示原生帮助。`apicodex --up` 将官方 CLI 从 0.169.1 升至 0.174.0，直接运行及经 AnyRouter Profile 调用均读回 0.174.0。
+
+### 2026-12-03：在 Claude Code 的 AnyRouter 节点加入 Gemini 4 Neon CCFormat
+
+- 修改简介：在 `~/.apiclaude/nodes/anyrouter/settings.json` 加入 `/model` 自定义选项 `Gemini 4 Neon (AnyRouter CCFormat)`，实际模型 ID 为 `gemini-4-neon-cc-format`。启动默认 `claude-fable-5-2[1m]`、节点登记和密钥选择保持原值。
+- 修改原因：用户希望在原有 AnyRouter 节点里试用上游新增的 Claude Code 兼容模型，沿用节点的聊天历史和已存密钥。
+- 验证情况：两把密钥的 `/v1/models` 均列出该 ID，Anthropic Messages 实际文本回复均通过。Claude Code 2.1.334 使用 account-1 调用 `Read`，正确返回临时测试文件内容。从安装版 CLI 初始化响应核对了保存后的菜单项，未操作交互窗口。原配置备份在 `~/.apiclaude/backups/anyrouter-neon-cc-format-20261203-011215-018073/settings.json`。无启动器源码改动。
+
 ### 2026-11-29：合入远端同步功能并发布本机 apiagy
 
 - 修改简介：保留远端跨设备加密同步和 macOS 桌面选择入口，发布本机 apiagy、Codex 外置数据目录与 Claude 的 Codex 密钥导入。新 Claude 节点采用远端多密钥格式，旧 Windows 节点继续沿用已登记格式，两种格式均能参与同步。

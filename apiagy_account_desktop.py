@@ -17,7 +17,9 @@ import uuid
 from apiagy import (AgyError, Accounts, APP_DIR, TOKEN_FILE, account_id, credential_json,
                     encrypted_directory, local_path, login_identity, prepare_profile,
                     process_running, read_credential, select, write_credential)
-from apiagy_desktop import Desktop, read_object, require_desktop_executable
+from apiagy_desktop import (Desktop, format_desktop_window_title, read_object,
+                            require_desktop_executable, sync_official_plugins,
+                            wait_with_window_label)
 from apiagy_official import ensure_official_stopped, official_login
 from apiagent import write_json_atomic
 
@@ -64,6 +66,7 @@ class AccountDesktop(Desktop):
         self.marker = self.directory / "active-login.json"
         self.token = self.home / ".gemini" / DESKTOP_TOKEN
         self.expected_identity = ""
+        self.window_label = ""
 
     def ensure_stopped(self) -> None:
         super().ensure_stopped()
@@ -130,6 +133,7 @@ class AccountDesktop(Desktop):
         cli_settings = read_object(self.native / "settings.json")
         if settings.get("gateway") or cli_settings.get("modelProvider") == "gemini":
             raise AgyError("This Google profile contains an API authentication override. Its settings were retained.")
+        sync_official_plugins(self.home, native_data=self.native)
         return self.environment()
 
     def validate_backend(self, rpc) -> bool:
@@ -150,6 +154,7 @@ class AccountDesktop(Desktop):
         if self.official:
             with official_login(self.manager, self.name) as env:
                 self.expected_identity = login_identity(self.manager.store.get(self.identifier))
+                self.window_label = ""
                 yield env
             return
         # Same locks as CLI: one writer per history and per saved Google credential.
@@ -162,6 +167,8 @@ class AccountDesktop(Desktop):
                 self.expected_identity = login_identity(credential)
                 if not self.expected_identity:
                     raise AgyError("The saved Google account has no verified identity. Sign in again through apiagy.")
+                raw_email = json.loads(credential).get("id_token_email")
+                self.window_label = (raw_email if isinstance(raw_email, str) and raw_email.strip() else self.expected_identity)
                 marker = {"account": self.identifier, "credentialHash": hashlib.sha256(credential.encode()).hexdigest()}
                 write_json_atomic(self.marker, marker)
                 write_credential(self.token, credential)
@@ -222,7 +229,7 @@ class AccountDesktop(Desktop):
                 with self.authentication() as env:
                     write_json_atomic(self.runtime, state)
                     started = time.time()
-                    command = [str(executable)]
+                    command = [str(executable), "--remote-debugging-port=0"]
                     if not self.official:
                         command.append("--user-data-dir=" + str(self.electron))
                     startup = subprocess.STARTUPINFO()
@@ -249,7 +256,8 @@ class AccountDesktop(Desktop):
                         state.update(phase="error", error=str(exc) if isinstance(exc, AgyError) else "Google Desktop verification failed.")
                         write_json_atomic(self.runtime, state)
                     finally:
-                        status = child.wait()
+                        window_title = None if self.official else format_desktop_window_title(self.window_label or self.name)
+                        status = wait_with_window_label(child, window_title)
                 state.update(phase="stopped", exitCode=status)
                 write_json_atomic(self.runtime, state)
                 return status
@@ -273,15 +281,21 @@ def account_command(root: Path, args: list[str]) -> int:
     parser.add_argument("account", nargs="?", help="Google account below Default")
     options = parser.parse_args(args)
     name = options.profile
+    labels = manager.display_labels(names) if name is None or (name == "default" and not options.account) else None
     if name is None:
-        name = select(names, shared_available=bool(names), api_available=(root / "api-profiles/anyrouter.json").exists())
+        name = select(
+            names,
+            shared_available=bool(names),
+            api_available=(root / "api-profiles/anyrouter.json").exists(),
+            labels=labels,
+        )
     if name is None:
         return 0
     if name == "api:anyrouter":
         return api_command(root, [])
     official = name == "default"
     if official:
-        name = options.account or select(names, shared_available=False)
+        name = options.account or select(names, shared_available=False, labels=labels)
     elif options.account:
         parser.error("Only Default accepts a second Google account argument.")
     if name is None:
