@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 import uuid
 import warnings
 
+import profile_archive
+from claude_api_keys import node_keys, set_node_keys
 from codex_accounts import operation_lock, registry_profiles
 from codex_api_keys import saved_keys, validated_key_name
 from secure_store import SecureStoreError
@@ -73,7 +75,7 @@ def _text(value: Any, limit: int) -> str:
 
 def _local_keys(api: Any, family: str, name: str, record: dict) -> tuple[dict[str, str], str]:
     field = FIELDS[family][1]
-    entries = saved_keys(record, active_field=field)
+    entries = node_keys(record) if family == "claude" else saved_keys(record)
     if entries:
         keys = {entry["name"]: entry["credentialId"] for entry in entries}
         active = next(label for label, ref in keys.items() if ref == record[field])
@@ -120,9 +122,13 @@ def validate(api: Any, entries: Any) -> None:
                     raise SyncError("Invalid Claude model setting.")
 
 
-def _source_records(api: Any) -> list[tuple[str, str, dict]]:
+def _source_records(api: Any, *, include_archived: bool = False) -> list[tuple[str, str, dict]]:
     profiles = registry_profiles(api)
-    nodes = api._read_claude_config()["nodes"]
+    config = api._read_claude_config()
+    if not include_archived:
+        profiles = profile_archive.codex_view(api.CODEX_PROFILES_PATH, profiles)
+        config = profile_archive.claude_view(api.CLAUDE_CONFIG_PATH, config)
+    nodes = config["nodes"]
     return [
         ("codex", p.get("name") or p.get("id"), p)
         for p in profiles if p.get("type", "api_key") == "api_key"
@@ -152,7 +158,7 @@ def collect(api: Any, requested: list[str]) -> list[dict]:
     selectors = {name.casefold() for name in requested}
     found: set[str] = set()
     entries: list[dict] = []
-    for family, name, record in _source_records(api):
+    for family, name, record in _source_records(api, include_archived=bool(selectors)):
         name = _text(name, 120)
         if selectors and name.casefold() not in selectors:
             continue
@@ -277,8 +283,12 @@ def _commit(api: Any, entry: dict, registry: Any, existing: dict | None,
                 raise SyncError("Could not verify the saved API key.")
         combined = {**refs, **new_refs}
         record[FIELDS[family][1]] = combined[active]
-        if len(combined) > 1 or (existing or {}).get("apiKeys") or active != "account-1":
-            record["apiKeys"] = [{"name": label, "credentialId": ref} for label, ref in combined.items()]
+        if len(combined) > 1 or "apiKeys" in record or "api_keys" in record or active != "account-1":
+            keys = [{"name": label, "credentialId": ref} for label, ref in combined.items()]
+            if family == "claude":
+                set_node_keys(record, keys)
+            else:
+                record["apiKeys"] = keys
         if family == "codex":
             if existing is None:
                 home = api.codex_profile_home(record)
@@ -307,6 +317,9 @@ def _commit(api: Any, entry: dict, registry: Any, existing: dict | None,
     _, saved, _ = _target(api, family, name)
     if saved != record:
         raise SyncError("Could not verify the registry write. Both sets of credentials were retained.")
+    if family == "codex" and existing is None:
+        from codex_defaults import prepare
+        prepare(api, record, new=True, keep_effort=True)
     for label in changes:
         reference = refs.get(label, "")
         if reference.startswith(f"{CREDENTIAL_PREFIX}{family}:") and reference not in combined.values():

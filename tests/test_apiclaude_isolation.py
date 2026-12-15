@@ -460,14 +460,18 @@ class ApiClaudeIsolationTests(KeychainIsolationMixin):
         for command in ("--up", "update"):
             with self.subTest(command=command):
                 with (
-                    patch.object(apiagent, "load_claude_config", return_value=config),
+                    patch.object(apiagent, "load_claude_config") as load_config,
+                    patch.object(apiagent, "find_claude_cli_command", return_value=["native-claude"]),
+                    patch.object(apiagent, "_claude_version", return_value="2.1.325") as verify,
                     patch.object(apiagent, "run_command", return_value=0) as run,
                     redirect_stdout(io.StringIO()),
                 ):
                     code = apiagent.claude_main([command])
 
                 self.assertEqual(code, 0)
+                load_config.assert_not_called()
                 run.assert_called_once()
+                verify.assert_called_once()
                 self.assertEqual(run.call_args.args, ("claude", ["update"]))
                 self.assertIn(
                     "ANTHROPIC_AUTH_TOKEN",

@@ -122,13 +122,16 @@ class ApiClaudeProxyTests(unittest.TestCase):
             redirect_stdout(io.StringIO()),
         ):
             child.return_value.returncode = 0
+            child.return_value.stdout = "2.1.325 (Claude Code)\n"
             self.assertEqual(apiagent.claude_main(["--up"]), 0)
 
-        env = child.call_args.kwargs["env"]
-        self.assertEqual(env["HTTP_PROXY"], proxy)
-        self.assertEqual(env["HTTPS_PROXY"], proxy)
-        self.assertNotIn("ANTHROPIC_API_KEY", env)
-        self.assertNotIn("ANTHROPIC_BASE_URL", env)
+        self.assertEqual(child.call_count, 2)
+        for call in child.call_args_list:
+            env = call.kwargs["env"]
+            self.assertEqual(env["HTTP_PROXY"], proxy)
+            self.assertEqual(env["HTTPS_PROXY"], proxy)
+            self.assertNotIn("ANTHROPIC_API_KEY", env)
+            self.assertNotIn("ANTHROPIC_BASE_URL", env)
 
     def test_vscode_launch_uses_the_same_proxy_environment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -101,7 +101,11 @@ def _safe_api_home(api_root: Path, profile: dict[str, Any]) -> Path:
         raise ConversationPoolError(
             f"API Profile has an unsafe home: {raw!r}"
         )
-    candidate = api_root if raw == "." else api_root / relative
+    from codex_api_storage import profile_home
+    try:
+        candidate = profile_home(api_root, profile)
+    except ValueError as exc:
+        raise ConversationPoolError(str(exc)) from exc
     expected = candidate.absolute()
     resolved = candidate.resolve()
     if resolved != expected or (candidate.exists() and candidate.is_symlink()):

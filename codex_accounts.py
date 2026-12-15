@@ -152,6 +152,14 @@ def profile_home(profile: dict[str, Any], api: Any) -> Path:
     return home
 
 
+def desktop_data(profile: dict[str, Any], api: Any) -> Path:
+    from codex_api_storage import surface_home
+    try:
+        return surface_home(api.CODEX_HOME, profile, "desktop", api.CODEX_DESKTOP_DATA_ROOT, str(profile["id"]))
+    except ValueError as exc:
+        raise AccountError(str(exc)) from None
+
+
 def selected_profile(profiles: list[dict[str, Any]], name: str, api: Any) -> dict[str, Any]:
     selected = api.find_profile(profiles, name)
     if selected is None:
@@ -367,7 +375,7 @@ def _launch(profile: dict[str, Any], args: list[str], api: Any, *, desktop: bool
             executable = api.find_codex_desktop_executable()
             if not executable:
                 raise AccountError("Official Codex Desktop was not found.")
-            data = api.CODEX_DESKTOP_DATA_ROOT / str(profile["id"])
+            data = desktop_data(profile, api)
             if data.resolve() != data.absolute():
                 raise AccountError("Refusing a redirected Desktop directory.")
             data.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -655,8 +663,11 @@ def lifecycle(ns: argparse.Namespace, profile: dict[str, Any], profiles: list[di
         return api.run_command(executable, ["logout"], env={"CODEX_HOME": str(home)}, env_remove=environment_remove())
     # Keep the original path identity in the manifest: official keyring entries
     # are scoped to that path. Restoring it restores access to the encrypted auth.
-    archive = api.CODEX_ARCHIVE_ROOT / f"{profile['id']}-{uuid.uuid4().hex[:12]}"
-    data = api.CODEX_DESKTOP_DATA_ROOT / str(profile["id"])
+    from codex_api_storage import external_root
+    data_root = external_root(api.CODEX_HOME, profile)
+    archive_root = data_root / "archived-profiles" if data_root else api.CODEX_ARCHIVE_ROOT
+    archive = archive_root / f"{profile['id']}-{uuid.uuid4().hex[:12]}"
+    data = desktop_data(profile, api)
     if data.resolve() != data.absolute():
         raise AccountError("Refusing a redirected Desktop directory.")
     archive.mkdir(parents=True, exist_ok=False)
@@ -711,7 +722,7 @@ def profile_busy(profile: dict[str, Any], api: Any) -> bool:
             raise AccountError("Could not verify this profile's running sessions.") from None
     if os.name != "nt":
         return False
-    data = api.CODEX_DESKTOP_DATA_ROOT / str(profile["id"])
+    data = desktop_data(profile, api)
     if not data.exists():
         return False
     shell = shutil.which("pwsh") or shutil.which("powershell")

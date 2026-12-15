@@ -1,8 +1,7 @@
 # CLAUDE.md — 项目协作原则
 
 本项目由多个模型（Claude Code、Codex 等）协作开发。本文件与 `AGENTS.md` 配套：
-本文件描述协作原则与项目约束，`AGENTS.md` 的「协作修改记录」是所有模型共享的
-改动日志。
+本文件描述协作原则与项目约束。各平台的改动日志见 `docs/changelog/`。
 
 ## 项目概览
 
@@ -21,9 +20,7 @@ apiagent / apicodex / apiclaude：为 Codex CLI 和 Claude Code 提供多 API Pr
 
 ## 协作规则（每次改动必做）
 
-1. **记录改动**：完成一项修改后，在 `AGENTS.md` 的「协作修改记录」追加一条，
-   格式沿用现有条目：日期 + 标题，然后写三行——修改简介、修改原因、验证情况
-   （涉及安全边界时补一行安全说明）。保持简要，几句话即可。
+1. **记录改动**：按 `AGENTS.md` 的「记录改动」约定，在当前系统对应的日志末尾追加中文记录。
 2. **先测后交**：改动核心 Python 模块必须有对应单元测试（放在 `tests/`），
    提交前运行完整测试：`python -m pytest tests/ -q`（Windows 下用 `python`）。
 3. **不破坏既有行为**：默认行为、命令兼容性、配置文件格式变更需向后兼容或
@@ -49,13 +46,13 @@ apiagent / apicodex / apiclaude：为 Codex CLI 和 Claude Code 提供多 API Pr
   可选的 Token Tracker 状态显示安装在独立 Python 环境中，仅由 Codex Stop Hook
   调用，不作为核心启动器的运行依赖。
 - 类型标注沿用现有风格（`dict[str, Any]`、`| None`）。
-- 面向用户的 CLI 输出为英文；`AGENTS.md` 协作记录为中文。
+- 面向用户的 CLI 输出为英文；`docs/changelog/` 协作记录为中文。
 - Codex 与 Claude 两侧功能对等时，命名和结构保持镜像
   （如 `codex_*` / `claude_*` 函数对）。
 
 ## 当前进行中的工作
 
-apiclaude 功能对齐 apicodex（详见 AGENTS.md 后续记录）：
+apiclaude 功能对齐 apicodex（详见 docs/changelog/history.md）：
 
 1. 阶段一（已完成，2026-07-26）：每节点隔离/共用双模式，`apiclaude mode` 切换，
    新节点默认隔离、旧节点保持共用，切换不迁移数据。

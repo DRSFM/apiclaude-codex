@@ -115,6 +115,28 @@ class CliReliabilityTests(unittest.TestCase):
             api.save_claude_config(launching)
         self.assertEqual(api.load_claude_config()["nodes"], {})
 
+    def test_codex_help_alias_prints_launcher_help_without_loading_profiles(self) -> None:
+        outputs = []
+        with patch.object(api, "load_codex_profiles") as load_profiles:
+            for flag in ("--help", "--api-help"):
+                with self.subTest(flag=flag), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(api.codex_main([flag]), 0)
+                outputs.append(output.getvalue())
+        load_profiles.assert_not_called()
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertIn("apicodex --help, --api-help", outputs[0])
+
+    def test_codex_exec_help_is_forwarded_to_codex(self) -> None:
+        profile = {"type": "api_key", "id": "relay", "home": "profiles/relay"}
+        with (
+            patch.object(api, "load_codex_profiles", return_value=[profile]),
+            patch.object(api, "select_codex_profile", return_value=profile),
+            patch.object(api, "find_codex_cli_executable", return_value="official-codex"),
+            patch.object(api, "run_command", return_value=0) as run,
+        ):
+            self.assertEqual(api.codex_main(["exec", "--help"]), 0)
+        self.assertEqual(run.call_args.args, ("official-codex", ["exec", "--help"]))
+
     def test_codex_archive_failure_retains_registration_and_credential(self) -> None:
         home = api.CODEX_HOME / "profiles" / "relay"
         home.mkdir(parents=True)
