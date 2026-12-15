@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import codex_app_server
 from codex_app_server import CodexAppServer, detect_fork_path_capability, resolve_share_codex_command
 from codex_conversation_pool import (
     PoolIntegrityError, audit_paginated_replay, materialize_snapshot_for_target,
@@ -14,6 +15,7 @@ from codex_conversation_pool import (
     semantic_snapshot_hash,
 )
 from tests.test_codex_conversation_pool import base_rows, response, write_rollout
+from tests.support import windows_os
 
 
 def modern_rows(root: Path):
@@ -45,6 +47,7 @@ def modern_rows(root: Path):
 
 
 class PaginatedImportTests(unittest.TestCase):
+    @patch.object(codex_app_server, "os", windows_os())
     def test_runtime_resolution_avoids_stale_path_custom_build(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

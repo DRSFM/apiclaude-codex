@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 
 import apiagent
 from secure_store import SecureStore
-from tests.support import KeychainIsolationMixin
+from tests.support import KeychainIsolationMixin, windows_os
 
 
 class ApiAgentAuthTests(KeychainIsolationMixin):
@@ -1665,6 +1665,7 @@ class ApiAgentAuthTests(KeychainIsolationMixin):
         self.assertNotIn("CODEX_THREAD_ID", child_env)
         self.assertEqual(child_env["KEEP_ME"], "yes")
 
+    @patch.object(apiagent, "os", windows_os())
     def test_run_command_calls_windows_batch_shims_through_cmd(self) -> None:
         completed = unittest.mock.Mock(returncode=0)
         with (

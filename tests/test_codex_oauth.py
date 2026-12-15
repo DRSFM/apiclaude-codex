@@ -316,6 +316,13 @@ class OAuthTests(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(output), patch.object(accounts, "profile_busy", return_value=False), patch.object(apiagent, "find_codex_cli_executable", return_value="codex.exe"), patch.object(apiagent, "ensure_private_desktop_directory"), patch.object(accounts, "read_account", return_value={"type": "chatgpt", "email": "account-a@example.invalid"}) as read:
             self.assertEqual(accounts.main([*args, "--dry-run"], apiagent), 0)
             self.assertFalse(apiagent.CODEX_HOME.exists())
+            if os.name != "nt":
+                self.assertEqual(accounts.main(args, apiagent), 1)
+                self.assertIn("OAuth file import currently supports Windows", output.getvalue())
+                self.assertFalse(apiagent.CODEX_PROFILES_PATH.exists())
+                self.assertEqual(self.file.read_bytes(), source)
+                read.assert_not_called()
+                return
             self.assertEqual(accounts.main(args, apiagent), 0)
             profile = apiagent.load_codex_profiles()[0]
             stored = apiagent.codex_profile_home(profile) / "secrets" / "codex_auth.age"

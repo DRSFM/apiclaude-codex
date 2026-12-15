@@ -12,6 +12,7 @@ from unittest.mock import patch
 import zlib
 
 import codex_native_audit as audit
+from tests.support import windows_os
 
 
 class DiagnosticTests(unittest.TestCase):
@@ -199,6 +200,7 @@ class DiagnosticTests(unittest.TestCase):
                 collect.assert_not_called()
                 self.assertNotIn("--remote", run.call_args.args[0])
 
+    @patch.object(audit, "os", windows_os())
     def test_exec_helper_wraps_exec_alias_only_and_leaves_management_and_tui_native(self):
         home = Path("isolated-home")
         with patch("codex_native_audit.prepare_environment", return_value={"CODEX_CLI_PATH": "audit.exe"}) as prepare:
@@ -209,6 +211,7 @@ class DiagnosticTests(unittest.TestCase):
                 self.assertEqual(audit.exec_environment("native.exe", args, home), ("native.exe", {}))
             self.assertEqual(prepare.call_count, 2)
 
+    @patch.object(audit, "os", windows_os())
     def test_desktop_uses_its_bundled_core_and_preserves_chinese_profile_metadata(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

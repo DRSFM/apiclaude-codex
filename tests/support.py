@@ -2,13 +2,34 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import secure_store
+
+
+def windows_os():
+    """Simulate a module's Windows branch without changing pathlib's host OS."""
+    return SimpleNamespace(**{**vars(os), "name": "nt"})
+
+
+class MemoryStore:
+    def __init__(self):
+        self.values = {}
+
+    def get(self, account):
+        return self.values[account]
+
+    def set(self, account, value):
+        self.values[account] = value
+
+    def clear(self, account):
+        self.values.pop(account, None)
 
 
 class _FakeKeychain:

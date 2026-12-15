@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import apiagent
 import claude_desktop_windows
+from tests.support import windows_os
 
 
 class ClaudeDesktopWindowsTests(unittest.TestCase):
@@ -156,7 +157,7 @@ class ClaudeDesktopWindowsTests(unittest.TestCase):
             stderr="",
         )
         with (
-            patch.object(claude_desktop_windows.os, "name", "nt"),
+            patch.object(claude_desktop_windows, "os", windows_os()),
             patch.object(
                 claude_desktop_windows.shutil,
                 "which",
@@ -605,6 +606,7 @@ class ClaudeDesktopWindowsTests(unittest.TestCase):
 
         close.assert_called_once_with(process, timeout=2.0)
 
+    @patch.object(claude_desktop_windows, "os", windows_os())
     def test_msix_executable_is_resolved_from_the_package_manifest(self) -> None:
         executable = Path("C:/Program Files/WindowsApps/Claude/app/Claude.exe")
         completed = Mock(

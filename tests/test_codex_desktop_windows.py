@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import apiagent
 import codex_desktop_windows as desktop_windows
+from tests.support import windows_os
 
 
 class DesktopWindowTests(unittest.TestCase):
@@ -23,11 +24,12 @@ class DesktopWindowTests(unittest.TestCase):
             executable = root / "app" / "ChatGPT.exe"
             executable.parent.mkdir()
             executable.touch()
+            executable.chmod(0o755)
             (root / "AppxManifest.xml").touch()
             for result in (0, 1):
                 with (
                     self.subTest(result=result),
-                    patch.object(desktop_windows.os, "name", "nt"),
+                    patch.object(desktop_windows, "os", windows_os()),
                     patch.dict(os.environ, {"OPENAI_API_KEY": "parent-secret", "CODEX_HOME": "parent"}),
                     patch.object(apiagent, "start_packaged_codex_desktop", return_value=result) as start,
                     patch.object(apiagent.subprocess, "Popen") as direct,

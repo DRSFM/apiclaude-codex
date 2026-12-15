@@ -588,6 +588,20 @@ class SnapshotTests(unittest.TestCase):
                 with self.assertRaises(SnapshotChangedError):
                     sanitize_rollout(source, root / "portable.jsonl")
 
+    def test_semantic_hash_ignores_platform_root_but_detects_message_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.jsonl"
+
+            def digest(cwd, message):
+                write_rollout(path, [
+                    {"type": "session_meta", "payload": {"cwd": cwd}},
+                    {"type": "event_msg", "payload": {"type": "user_message", "message": message}},
+                ])
+                return semantic_snapshot_hash(path)
+
+            self.assertEqual(digest("C:\\", "hello"), digest("/", "hello"))
+            self.assertNotEqual(digest("/", "hello"), digest("/", "edited"))
+
     def test_semantic_hash_ignores_fork_generated_bookkeeping(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

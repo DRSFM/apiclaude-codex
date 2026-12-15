@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import apiagent
 from codex_history_images import RepairReport
-from tests.support import KeychainIsolationMixin
+from tests.support import KeychainIsolationMixin, windows_os
 
 
 def clean_report(home: Path, dry_run: bool = False) -> RepairReport:
@@ -173,7 +173,7 @@ class ApiAgentImageRepairTests(KeychainIsolationMixin):
 
     def test_account_logon_task_is_explicit_and_does_not_run_repair(self) -> None:
         with (
-            patch.object(apiagent.os, "name", "nt"),
+            patch.object(apiagent, "os", windows_os()),
             patch.object(apiagent, "load_codex_profiles", side_effect=AssertionError("loaded profiles")),
             patch.object(apiagent, "repair_codex_home_images", side_effect=AssertionError("ran repair")),
             patch.object(apiagent, "run_command", return_value=0) as run,
@@ -194,7 +194,7 @@ class ApiAgentImageRepairTests(KeychainIsolationMixin):
 
     def test_account_logon_task_can_be_removed_without_account_access(self) -> None:
         with (
-            patch.object(apiagent.os, "name", "nt"),
+            patch.object(apiagent, "os", windows_os()),
             patch.object(apiagent, "repair_codex_home_images", side_effect=AssertionError("ran repair")),
             patch.object(apiagent, "run_command", return_value=0) as run,
         ):

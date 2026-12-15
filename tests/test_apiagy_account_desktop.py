@@ -1,3 +1,5 @@
+import os
+import shutil
 from contextlib import contextmanager
 import hashlib
 import json
@@ -9,7 +11,9 @@ import pytest
 import apiagy
 import apiagy_account_desktop as mod
 import apiagy_official as official
+import apiagy_desktop
 from apiagent import write_json_atomic
+from tests.support import MemoryStore, windows_os
 
 
 def credential(name, token="initial"):
@@ -24,6 +28,8 @@ def account(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "require_desktop_executable", lambda: Path("official.exe"))
     monkeypatch.setattr(mod, "process_running", lambda _: False)
     monkeypatch.setattr("apiagy_desktop.process_running", lambda _: False)
+    stores = {}
+    monkeypatch.setattr(apiagy, "SecureStore", lambda root: stores.setdefault(root, MemoryStore()))
     d = mod.AccountDesktop(tmp_path / "managed", "A")
     d.manager.save("A", credential("A"))
     d.manager.save("B", credential("B"))
@@ -42,7 +48,6 @@ def test_desktop_menu_matches_cli_layers(account, monkeypatch, inputs, expected)
 
 
 def test_anyrouter_menu_and_explicit_key_still_route_to_api(account, monkeypatch):
-    import apiagy_desktop
     write_json_atomic(account.root / "api-profiles/anyrouter.json", {})
     calls = []
     monkeypatch.setattr(apiagy_desktop, "api_command", lambda root, args: calls.append(args) or 0)
@@ -66,6 +71,24 @@ def test_archived_anyrouter_keeps_google_account_labels_in_desktop_menu(account,
     assert "AnyRouter" not in menu
 
 
+requires_junction = pytest.mark.skipif(
+    os.name != "nt" or not shutil.which("pwsh"), reason="Windows junction and PowerShell 7 required"
+)
+
+
+@pytest.fixture
+def auth_account(account, monkeypatch):
+    # Authentication needs a prepared profile, but does not exercise NTFS junctions.
+    if os.name != "nt" or not shutil.which("pwsh"):
+        def prepare_history(home):
+            apiagy.prepare_profile(home)
+            return home / ".gemini" / apiagy.APP_DIR
+
+        monkeypatch.setattr(mod, "shared_history_link", prepare_history)
+    return account
+
+
+@requires_junction
 def test_desktop_shares_exact_cli_data_and_keeps_other_accounts_separate(account):
     apiagy.prepare_profile(account.home)
     history = account.native / "conversations/existing.db"
@@ -87,7 +110,9 @@ def test_desktop_shares_exact_cli_data_and_keeps_other_accounts_separate(account
     assert history.read_bytes() == before
 
 
-def test_history_conflict_is_retained(account):
+def test_history_conflict_is_retained(account, monkeypatch):
+    if os.name != "nt":
+        monkeypatch.setattr(mod, "stat", SimpleNamespace(IO_REPARSE_TAG_MOUNT_POINT=0xA0000003))
     alias = account.home / ".gemini/antigravity"
     alias.mkdir(parents=True)
     saved = alias / "user-data"
@@ -97,7 +122,8 @@ def test_history_conflict_is_retained(account):
     assert saved.read_text() == "keep"
 
 
-def test_google_authentication_stages_refreshes_and_removes_only_its_own_token(account):
+def test_google_authentication_stages_refreshes_and_removes_only_its_own_token(auth_account):
+    account = auth_account
     original_b = account.manager.store.get("b")
     with account.authentication() as env:
         assert apiagy.read_credential(account.token) == credential("A")
@@ -110,7 +136,8 @@ def test_google_authentication_stages_refreshes_and_removes_only_its_own_token(a
     assert account.manager.store.get("b") == original_b
 
 
-def test_wrong_google_identity_is_retained_and_not_saved(account):
+def test_wrong_google_identity_is_retained_and_not_saved(auth_account):
+    account = auth_account
     with pytest.raises(apiagy.AgyError, match="changed Google accounts"):
         with account.authentication():
             account.token.write_text(credential("B"))
@@ -118,7 +145,8 @@ def test_wrong_google_identity_is_retained_and_not_saved(account):
     assert account.manager.store.get("a") == credential("A")
 
 
-def test_crash_recovery_keeps_existing_files_in_encrypted_archive(account):
+def test_crash_recovery_keeps_existing_files_in_encrypted_archive(auth_account):
+    account = auth_account
     account.prepare()
     account.token.write_text(credential("A", "refreshed"))
     write_json_atomic(account.marker, {"account": "a", "credentialHash": hashlib.sha256(credential("A").encode()).hexdigest()})
@@ -206,6 +234,8 @@ def test_official_start_failure_restores_previous_login(account, monkeypatch, tm
 
 @pytest.mark.parametrize("official_running", [False, True])
 def test_process_check_distinguishes_isolated_desktop_and_original(account, monkeypatch, official_running):
+    monkeypatch.setattr(official.shutil, "which", lambda _: "pwsh")
+    monkeypatch.setattr(official.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
     rows = [{"Name": "Antigravity.exe", "ProcessId": 123, "ParentProcessId": 1,
              "CommandLine": 'Antigravity.exe --user-data-dir="' + str(account.electron) + '"'},
             {"Name": "language_server.exe", "ProcessId": 456, "ParentProcessId": 123, "CommandLine": "native"}]
@@ -219,8 +249,10 @@ def test_process_check_distinguishes_isolated_desktop_and_original(account, monk
         official.ensure_official_stopped(account.root)
 
 
-def test_google_worker_cleans_up_after_its_own_desktop_exits(account, monkeypatch):
-    account.prepare()  # Create the real test junction before replacing Popen.
+def test_google_worker_cleans_up_after_its_own_desktop_exits(auth_account, monkeypatch, windows_startup):
+    account = auth_account
+    account.prepare()  # Create the junction on Windows before replacing Popen.
+    monkeypatch.setattr(apiagy_desktop, "os", windows_os())
     seen = []
     labels = []
     monkeypatch.setattr("apiagy_desktop.label_desktop_windows", lambda pid, title: labels.append((pid, title)) or 1)

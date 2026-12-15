@@ -7,25 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 import apiagy
+from tests.support import MemoryStore
 
 
 def sample(label, version="initial"):
     return json.dumps({"auth_method": "consumer", "id_token_email": f"{label}@example.invalid",
                        "token": {"access_token": version, "refresh_token": "synthetic"}})
-
-
-class MemoryStore:
-    def __init__(self):
-        self.values = {}
-
-    def get(self, account):
-        return self.values[account]
-
-    def set(self, account, value):
-        self.values[account] = value
-
-    def clear(self, account):
-        self.values.pop(account, None)
 
 
 @pytest.fixture

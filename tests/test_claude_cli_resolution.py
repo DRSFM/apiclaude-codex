@@ -248,7 +248,7 @@ class ClaudeUpdateTests(unittest.TestCase):
             return Mock(returncode=0)
         executable = Path(cmd[0])
         version = executable.read_text(encoding="utf-8")
-        if self.fail_after_publish and version == self.new_version and executable.is_relative_to(self.prefix / self.package_dir):
+        if self.fail_after_publish and version == self.new_version and executable.resolve().is_relative_to((self.prefix / self.package_dir).resolve()):
             return Mock(returncode=1, stdout="")
         return Mock(returncode=0, stdout=f"{version} (Claude Code)\n")
 

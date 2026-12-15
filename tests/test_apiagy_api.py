@@ -6,17 +6,7 @@ import pytest
 
 import apiagy
 import apiagy_api as mod
-
-
-class MemoryStore:
-    def __init__(self):
-        self.values = {}
-
-    def get(self, reference):
-        return self.values[reference]
-
-    def set(self, reference, value):
-        self.values[reference] = value
+from tests.support import MemoryStore, windows_os
 
 
 @pytest.fixture
@@ -175,6 +165,7 @@ def test_anyrouter_menu_keeps_google_shared_menu_separate(monkeypatch):
 
 
 def test_api_only_menu_and_direct_alias(tmp_path, monkeypatch):
+    monkeypatch.setattr(apiagy, "os", windows_os())
     monkeypatch.setattr(apiagy.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(apiagy, "require_agy_executable", lambda: "agy")
     monkeypatch.setattr(mod.ApiProfiles, "launch", lambda self, exe, args: 37)

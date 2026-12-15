@@ -460,6 +460,8 @@ def semantic_snapshot_hash(path: Path) -> str:
             if isinstance(payload, dict):
                 payload = dict(payload)
                 if normalized.get("type") == "session_meta":
+                    # A portable root changes between C:\ and / on cross-platform imports.
+                    payload.pop("cwd", None)
                     payload.pop("git", None)
                     payload.pop("history_mode", None)
                 if normalized.get("type") == "turn_context":

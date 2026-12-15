@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import apiagent
 import claude_codex_bridge
 from secure_store import SecureStore
-from tests.support import KeychainIsolationMixin
+from tests.support import KeychainIsolationMixin, windows_os
 
 
 class ClaudeCodexBridgeTests(KeychainIsolationMixin):
@@ -495,6 +495,7 @@ class ClaudeCodexBridgeTests(KeychainIsolationMixin):
                 store.clear("claude-desktop-bridge:gpt-shell")
                 store.clear("claude-desktop-bridge:other-shell")
 
+    @patch.object(apiagent, "os", windows_os())
     def test_desktop_launch_delegates_to_hidden_worker_without_loading_secrets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -566,6 +567,7 @@ class ClaudeCodexBridgeTests(KeychainIsolationMixin):
             )
             self.assertNotIn("sk-upstream-secret", output.getvalue())
 
+    @patch.object(apiagent, "os", windows_os())
     def test_desktop_launch_reports_profile_directory_os_error(self) -> None:
         profile = {
             "id": "relay",
@@ -609,6 +611,7 @@ class ClaudeCodexBridgeTests(KeychainIsolationMixin):
         self.assertIn("profile denied", errors.getvalue())
         self.assertNotIn("Traceback", errors.getvalue())
 
+    @patch.object(apiagent, "os", windows_os())
     def test_desktop_worker_binds_cpa_to_one_desktop_process(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

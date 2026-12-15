@@ -8,6 +8,7 @@ import pytest
 import apiagy
 import apiagy_desktop as mod
 from apiagent import write_json_atomic
+from tests.support import windows_os
 
 
 @pytest.fixture
@@ -189,7 +190,8 @@ def test_live_process_blocks_relaunch_without_touching_selection(desktop, monkey
     assert mod.read_object(desktop.runtime) == state and not desktop.selection.exists()
 
 
-def test_worker_uses_same_home_for_both_keys_without_modifying_cli_selection(desktop, monkeypatch):
+def test_worker_uses_same_home_for_both_keys_without_modifying_cli_selection(desktop, monkeypatch, windows_startup):
+    monkeypatch.setattr(mod, "os", windows_os())
     original = desktop.profiles.config.read_bytes()
     observed = []
 
@@ -247,7 +249,7 @@ def test_worker_uses_same_home_for_both_keys_without_modifying_cli_selection(des
     assert mod.read_object(desktop.runtime)["phase"] == "stopped"
 
 
-def test_launcher_detaches_worker_and_remembers_desktop_selection(desktop, monkeypatch):
+def test_launcher_detaches_worker_and_remembers_desktop_selection(desktop, monkeypatch, windows_startup):
     write_json_atomic(desktop.selection, {"key": "account-2"})
     commands = []
 
@@ -275,6 +277,7 @@ def test_cancel_does_not_prepare_profile_or_spawn(desktop, monkeypatch):
 @pytest.mark.parametrize("args", [["--desktop", "anyrouter"], ["anyrouter", "--desktop"],
                                  ["--desktop", "any", "--key", "account-2"]])
 def test_desktop_routes_without_requiring_cli(tmp_path, monkeypatch, args):
+    monkeypatch.setattr(apiagy, "os", windows_os())
     monkeypatch.setattr(apiagy.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(apiagy, "require_agy_executable", lambda: pytest.fail("Desktop must not require the CLI"))
     calls = []
