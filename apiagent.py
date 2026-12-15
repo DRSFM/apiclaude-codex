@@ -3568,6 +3568,9 @@ def codex_help() -> None:
   apicodex keys add PROFILE NAME   Save another API key with the same chat history
   apicodex keys list PROFILE       List saved key names, never the key values
   apicodex keys use PROFILE NAME   Select a saved key for non-interactive launches
+  apicodex counter install PROFILE Add a native request footer and automatic continuation
+  apicodex counter status PROFILE  Inspect request counter settings and handoffs
+  apicodex counter disable PROFILE Disable this profile's request counter
   apicodex sync                    Choose which API upstreams to sync between devices
   apicodex models refresh          Refresh local model catalogs with saved keys
   apicodex models refresh --all    Refresh every profile's local catalog override
@@ -3637,6 +3640,9 @@ def codex_share_main(args: list[str]) -> int:
 
 
 def codex_main(args: list[str]) -> int:
+    if args and args[0] == "counter":
+        from codex_request_counter import cli as counter_main
+        return counter_main(args[1:], sys.modules[__name__])
     if args and args[0] == "sync":
         return upstream_sync_main(args[1:])
     if args and args[0] == 'keys':

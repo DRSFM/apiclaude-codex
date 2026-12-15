@@ -32,6 +32,18 @@
 
 ## 协作修改记录
 
+### 2026-12-02：配置 AnyRouter 的 Gemini 4 Neon Claude Code 节点
+
+- 修改简介：新增本机隔离节点 `anyrouter-neon`，默认模型为 `gemini-4-neon-cc-format`，沿用 AnyRouter 代理设置，独立凭据保存在 macOS Keychain。
+- 修改原因：为 AnyRouter 新上线的 Claude Code 兼容模型提供独立启动入口与会话目录。
+- 验证情况：AnyRouter 模型目录返回该 ID。Claude Code 2.1.330 通过新节点成功调用 `Read` 读取合成测试文件并原样返回内容，实际用量记录指向该模型。核对原节点配置，恢复测试前的菜单默认项。
+
+### 2026-11-22：对齐 xingchi Profile 的 GPT-6.1 Sol 上下文窗口
+
+- 将本机 `sync-xingchi/models.json` 中 GPT-6.1 Sol 的 `context_window` 从 272000 更新为官方目录的 500000，并备份原目录文件。
+- Profile 的模型刷新保留已有条目，导致该模型继续使用旧窗口，按 95% 计算后显示 258400。
+- 使用 Desktop 0.171.0-alpha.13 引擎和本地模拟服务核对。同一 app-server 在目录更新后，新会话读取 475000，已打开的会话继续使用 258400。星驰模型列表未提供窗口大小，实际长输入上限未经实测。
+
 ### 2026-11-21：发布 Mac 多实例桌面选择入口
 
 - 修改简介：新增可移植的 `apicodex-desktop.command`，安装器通过 `--desktop-shortcut` 按需安装“ChatGPT 多实例”桌面入口；使用已有 Profile 菜单与菜单栏切换，保留不同内容的已有入口并提示处理。补充安装说明，纠正具名账号 Desktop 的平台描述。
@@ -49,6 +61,26 @@
 - 修改简介：复用已有 Mac Desktop 启动与菜单栏支持，打开 zzzcoding、xingchi 两个隔离实例；桌面新增 `ChatGPT 多实例.command`，调用现有 `apicodex --desktop` 选择菜单。本次未修改启动器源码。
 - 修改原因：用户希望 Mac 具备 Windows 的多实例使用方式，需确认当前 ChatGPT 版本的实例隔离与切换正常。
 - 验证情况：ChatGPT 26.1117.41037 上官方账号与两个 API 窗口同时运行，分别打开各自 `state_5.sqlite`；重复启动两个 API 节点复用原 PID，菜单 0→1 准确激活原官方 PID，原生菜单显示两个节点。Mac 启动、菜单栏及 CLI 30 项既有测试通过；桌面入口语法与实际选择 Profile 6 通过，未发送模型生成请求。配置备份及验收记录位于 `~/.codex-api/backups/mac-desktop-multi-20261121-203226/`。
+
+### 2026-11-21：补回计数状态栏的原有显示项目
+
+- 修改简介：状态栏渲染改为遵循 TUI 快照的 `config.statusline_items` 及用户顺序，补回模型推理档位（含 max）、目录、会话名、累计输入/输出 token 等可用字段，最后追加请求次数；未选中的上下文项目不再额外插入。新增四项显示与缺省值回归测试，更新 README。
+- 修改原因：首版自定义 provider 接管整行后只渲染模型名与上下文，漏接用户已有的 statusline 显示项目；真实 `model_reasoning_effort = "max"` 和原有 `tui.status_line` 配置未被覆盖。
+- 验证情况：专项 19 passed；全量 560 passed、42 skipped、15 failed、299 subtests passed，失败集合与修改前基线一致。真实安装 Profile 新开无消息 TUI 已显示 `GPT-6.1-Sol max`、当前目录及请求次数；代表性快照验证会话名、累计输入/输出 token、零值与用户顺序。此次仅改渲染和测试，不改 Profile 配置、模型参数、请求计数或接续逻辑；已运行的 provider 进程在重开 TUI 后加载新代码。
+
+### 2026-11-21：为 xingchi Profile 安装请求计数与自动接续
+
+- 修改简介：新增 `codex_request_counter.py` 与 `apicodex counter install/status/disable`，使用原生 MCP 状态栏在输入栏下方显示请求次数、模型和上下文；PreModelRequest Hook 独立持久计数，默认 90/100 在下一次采样前暂停旧轮次，或在 Stop 后通过本机控制 socket 和原生 TUI 工具创建接续任务。继承目录、模型、推理和权限，发送“接续”及可见历史交接文件；保留接续链，异常结果不重复建任务。增加 15 项测试和 README 使用说明。
+- 修改原因：`sync-xingchi` 日志明确返回 `session_request_limit_exceeded`，限制为每会话 100 次请求；诊断日志每线程仅保留约 1,000 行，不能据此完整计数。旧历史由 token 快照变化估算并显示 `≈`；新计数记录采样、压缩和 harness 重试，给底层 HTTP 重试与上游差异预留十次余量。
+- 验证情况：新增专项 15 passed；全量 556 passed、42 skipped、15 failed、299 subtests passed，失败集合与修改前基线完全一致。真实 0.171.0 TUI 接本地模拟上游，以阈值 2 分别验证 Stop 与长任务采样边界接续，旧会话实际仅两次请求，新会话收到接续且仅一次请求，目录/模型/推理/权限完全相同，无重复任务。真实 Profile 新开空白 TUI 已渲染 `请求 0/100 · 90 次自动续聊`；两个 Hook 均为 enabled/trusted，严格配置校验、Python 3.10 语法、diff 检查通过。
+- 保存边界：仅在本机 `sync-xingchi` Profile 启用，配置备份于该 Profile 的 `request-counter/backups/20261121-130510-c5a146`；对比确认其原有配置语义完整保留。未改凭据或原生聊天数据库，未重启现有 TUI/daemon，未发真实模型测试请求、提交或推送。原生接口将新会话放入左侧任务列表并启动，键盘焦点保留在旧会话，需选择“接续 · …”进入。安装前已运行的 TUI 重开后加载状态栏。模拟验收产物在 `/private/tmp/counter-tui-e2e-d2ovvvko` 与 `/private/tmp/counter-boundary-e2e-u20xjyel`，全量结果 `/tmp/apicodex-counter-pytest-final.log`。
+
+### 2026-11-20：Mac 同步上游加密同步与 Claude 多 Key 更新
+
+- 修改简介：本机 `main` 从 `4254e3d` 快进到 GitHub `origin/main` 的 `f492dee`，保留 Mac 原有协作记录。新增跨设备上游同步、Claude 多密钥与默认模型选择调整；现有启动入口直接链接本仓库，并已在用户级 Python 包目录补齐 `cryptography`。
+- 修改原因：用户要求更新本机 API Codex 仓库。首次检查远端尚无新提交，先验证宿舍源码；复查时新提交已发布，11 个非日志文件与已验证快照逐字节一致，最终按远端提交快进同步。
+- 验证情况：全量测试为 541 passed、42 skipped、15 failed、299 subtests passed；更新前同环境为 524 passed、39 skipped、15 failed、296 subtests passed，失败项完全相同。上游同步、Claude 多密钥、Mac 启动专项为 26 passed、3 skipped、7 subtests passed。实际入口帮助、xingchi 密钥名称列表、实际 Python 加密往返、Python 3.10 语法和 diff 检查通过。macOS 测试使用解析符号链接后的 TMPDIR；全量遗留失败保留，未为通过测试改动功能。
+- 保存边界：原始文件、来源快照和测试日志在 `/Users/wupanyu/Desktop/codex工作区/tailscale下的互联/apicodex同步备份-20261120-143948`；快进前工作区另留 stash `d6c8ef3b6a6a33c62f50107bcbe0c2e0c9908098`。本次未改真实 API 凭据、上游或聊天，不重启客户端，未创建新提交或推送。
 
 ### 2026-11-20：发布上游加密同步与 Claude 多 Key
 
@@ -153,6 +185,12 @@
 - 验证情况：相关基线 74 passed / 1 skipped；新增防火墙回归在旧代码上失败，修复后专项 76 passed / 1 skipped；完整 `python -m pytest tests/ -q` 为 413 passed / 38 skipped。Python 3.10 语法及 `git diff --check` 通过。
 - 文档核对：[Python 3.10 urllib.request 官方文档](https://docs.python.org/3.10/library/urllib.request.html#urllib.request.Request) 确认通过请求 headers 设置 User-Agent；未改变 API 接口、认证或响应格式。
 - 安全说明：真实验证仅请求该节点模型列表，凭据只从 SecureStore 读入内存；未改写真实密钥、配置、模型目录或账号登录状态，未下载依赖、提交或推送。
+
+### 2026-10-28：对齐 macOS 官方 CLI 与 API 后台版本
+
+- 修改简介：使用官方 `codex update` 将本机独立 CLI 从 0.162.0 更新至 0.165.0，与 anyrouter 的现有 0.165.0 后台对齐；启动器源码未改动。
+- 修改原因：旧 CLI 将 `mcp_oauth_refresh_coordination` 默认设为 false，新后台默认 true，正常 `apicodex --yolo` 因而触发共享功能设置不兼容提示；单元测试未覆盖两个实际版本之间的启动检查。
+- 验证情况：新进程原样通过 `apicodex --yolo` 菜单 1 启动，附带简短无工具测试请求，原生会话记录确认 CLI 0.165.0 / apicodex provider，`task_complete` 完整返回 `MAC_CLI_2208B08964_OK`。anyrouter 的配置及后台 PID 记录 SHA-256 与验收前一致，验收客户端已退出；未重启用户后台、修改功能开关或使用 `--no-daemon`。官方下载超时后由官方更新器自动改用 GitHub Releases 完成安装，旧终端进程需取消后重新启动。
 
 ### 2026-10-15：浏览器控制进程继承 Windows 系统代理
 

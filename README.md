@@ -459,6 +459,57 @@ panel. Controller shutdown interrupts active workers and preserves resumable
 official histories. B's subscription must support the chosen model; task input and
 execution consume B's own quota. Inspect failed/uncertain tasks before retrying.
 
+### Per-profile request counter and automatic continuation
+
+The local Unix TUI can display a persistent request counter below the composer
+and create a continuation task before a gateway's per-session request limit:
+
+```sh
+apicodex counter install PROFILE --dry-run
+apicodex counter install PROFILE --threshold 90 --limit 100
+apicodex counter status PROFILE
+apicodex counter disable PROFILE
+```
+
+Restart the TUI after installation. The native custom statusline is selected
+automatically; it preserves the order of the selected snapshot-backed status
+items, including model/reasoning, directory, task name and cumulative input/output
+tokens, then appends `请求 23/100 · 90 次自动续聊`. Context usage follows the user's
+item selection. Installation is limited to the selected isolated API profile and backs
+up its configuration under `request-counter/backups/`. Other hooks and MCP
+servers are preserved. The installed runtime supplies the exact approval hashes
+for the two new hooks. Runtime support was verified with Codex CLI 0.171.0.
+
+The counter records hook-visible model requests, including sampling, compaction
+and harness retry attempts. Its independent SQLite file survives CLI restarts
+and native diagnostic-log pruning. Existing histories are seeded from changes
+in transcript token totals and marked `≈`, because historical failed requests
+cannot be reconstructed exactly. The upstream remains authoritative; HTTP
+retries performed below the hook layer can affect its count. The default
+90/100 setting reserves ten requests of headroom.
+
+At the threshold, the next main-thread sampling attempt waits before sending
+its request. A detached worker interrupts that turn, waits for idle, and uses
+the TUI's native `create_thread` tool to start `接续 · <original title>`. A Stop
+hook handles the case where the threshold is reached at the end of a reply.
+The new task inherits cwd, model, reasoning and permissions and receives
+`接续` plus a local handoff file with recent visible context and the source
+thread ID. Continuation chains retain the preceding handoff reference.
+
+The new task runs in the TUI task list. Select it in the left sidebar to enter
+it; the native background-task API keeps keyboard focus on the source. The old
+footer shows the continuation target, and reopening that source cannot create
+another copy. If creation has an uncertain result, the counter displays
+`接续需检查`; inspect `counter status` and the task list before manually retrying.
+The worker never grants approval requests. A local Codex control socket and
+connected TUI task tools are required; embedded-only and remote-host sessions
+are outside the automatic handoff path.
+
+No upstream credentials, native chat databases, hidden reasoning or system
+instructions are copied into the handoff. The feature adds no Python runtime
+dependencies. `disable` removes its own handlers/server and leaves counters,
+handoffs and backups available for inspection.
+
 ### Optional two-line usage display
 
 [Token Tracker](https://github.com/stormzhang/token-tracker) can display colored
